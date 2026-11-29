@@ -85,32 +85,32 @@ plt.title("Unweighted 4x8 Gain")
 ## Part d: steered planar
 ################################################################################
 ## plot 1 phi  = 0
-w = -get_upa_response(M, N, np.deg2rad(30), np.deg2rad(45))
-THETA, PHI = np.meshgrid(az, phi)
-G = np.zeros(np.shape(THETA), dtype='complex')
+# w = -get_upa_response(M, N, np.deg2rad(30), np.deg2rad(45))
+# THETA, PHI = np.meshgrid(az, phi)
+# G = np.zeros(np.shape(THETA), dtype='complex')
 
-for idx, phi in enumerate(PHI):
-	G[idx] = get_upa_gain(M,N, w, [THETA[idx][0]], phi)[0]
+# for idx, phi in enumerate(PHI):
+# 	G[idx] = get_upa_gain(M,N, w, [THETA[idx][0]], phi)[0]
 
-# G = get_upa_gain(M, N, w, np.deg2rad(THETA), np.deg2rad(PHI))
-# convert to cartesian
+# # G = get_upa_gain(M, N, w, np.deg2rad(THETA), np.deg2rad(PHI))
+# # convert to cartesian
 
-G = np.abs(G)
+# G = np.abs(G)
 
-X = G * np.cos(PHI) * np.cos(THETA)
-Y = G * np.cos(PHI) * np.sin(THETA)
-Z = G * np.sin(PHI)
-# create colors
-plt.show() # pause program here
-colorfunction = np.sqrt(X**2 + Y**2 + Z**2)
-normcolor = mcolors.Normalize(colorfunction.min(), colorfunction.max())
-fig = plt.figure()
-ax = fig.add_subplot(1,1,1, projection='3d')
-plot = ax.plot_surface(X, Y, Z, facecolors=cm.jet(normcolor(colorfunction)), rstride=1, cstride=1, linewidth=0)
-ax.set_xlabel('X Axis')
-ax.set_ylabel('Y Axis')
-ax.set_zlabel('Z Axis')
-ax.set_title("Weighted 4x8 Gain")
+# X = G * np.cos(PHI) * np.cos(THETA)
+# Y = G * np.cos(PHI) * np.sin(THETA)
+# Z = G * np.sin(PHI)
+# # create colors
+# plt.show() # pause program here
+# colorfunction = np.sqrt(X**2 + Y**2 + Z**2)
+# normcolor = mcolors.Normalize(colorfunction.min(), colorfunction.max())
+# fig = plt.figure()
+# ax = fig.add_subplot(1,1,1, projection='3d')
+# plot = ax.plot_surface(X, Y, Z, facecolors=cm.jet(normcolor(colorfunction)), rstride=1, cstride=1, linewidth=0)
+# ax.set_xlabel('X Axis')
+# ax.set_ylabel('Y Axis')
+# ax.set_zlabel('Z Axis')
+# ax.set_title("Weighted 4x8 Gain")
 
 
 
