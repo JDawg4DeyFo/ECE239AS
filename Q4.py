@@ -29,6 +29,9 @@ az_range = np.arange(-180, 180)
 K = [-20, 0, 20]
 
 plt.figure()
+
+
+
 for idx, k in enumerate(K):
 	# draw
 	h, h_bar, h_tilde = get_ula_rician_realization(k, N, np.deg2rad(theta))
@@ -36,12 +39,15 @@ for idx, k in enumerate(K):
 	# SVD and weights
 	h_col = h[:, np.newaxis]
 	U, s, V = np.linalg.svd(h_col, full_matrices=False)
-	u1 = U[:, [0]]
+	u1 = U[:, 0]
 	w = u1
+	w0 = -h
 
 	gain = get_ula_gain(N, w, np.deg2rad(az_range))
+	gain0 = get_ula_gain(N, w0, np.deg2rad(az_range))
 
 	plt.polar(np.deg2rad(az_range), np.abs(gain), label=f"K = {k} dB")
+	# plt.polar(np.deg2rad(az_range), np.abs(gain0), label=f"K = {k} dB, ZF")
 
 
 
