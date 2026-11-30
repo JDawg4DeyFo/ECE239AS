@@ -29,20 +29,31 @@ print("Status: ", prob.status)
 print("Optimal value: ", prob.value)
 print("Optimal w: ", w.value)
 
-# Plot beam
 az = np.linspace(-90, 90, 300)
 gain = get_ula_gain(N, w.value, np.deg2rad(az))
 
+# Compare to zero-forcing
+Arx = np.vstack((np.conj(a_max), np.conj(a_null)))
+AH = np.conj(Arx).T
+W = AH @ np.linalg.inv(Arx @ AH)
+w2 = W[:,0]
+gain2 = get_ula_gain(N, w2, np.deg2rad(az))
+
+# Plot the beam
 plt.figure()
 plt.title("30 Degree Steering Gain")
-plt.plot(az, np.abs(gain))
+plt.plot(az, np.abs(gain), label="CVXPY")
+plt.plot(az, np.abs(gain2), label = "ZF")
 plt.xlabel("Azimuth")
 plt.ylabel("Gain")
 plt.grid(True)
+plt.legend()
 
 plt.figure()
-plt.polar(np.deg2rad(az), np.abs(gain))
+plt.polar(np.deg2rad(az), np.abs(gain), label="CVXPY")
+plt.polar(np.deg2rad(az), np.abs(gain2), label="ZF")
 plt.title("Convex Beamforming Gain")
 
+plt.legend()
 
 plt.show()
