@@ -45,6 +45,8 @@ for d in distances:
 
 
 ax1.set_title("Unweighted Near Field Gain")
+ax1.set_xlabel("Azimuth")
+ax1.set_ylabel("Gain dB")
 ax1.legend()
 
 ax2.legend()
@@ -70,6 +72,8 @@ for d in distances:
 
 
 ax3.set_title("Steered Near Field Gain")
+ax3.set_xlabel("Azimuth")
+ax3.set_ylabel("Gain dB")
 ax3.legend()
 
 ax4.legend()
