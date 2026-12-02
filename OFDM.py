@@ -8,95 +8,136 @@ import math
 import random
 
 ################################################################################
-def gen_rand_qam_symbols(N, M):
+def _get_rng(rng=None):
+	"""Accept a Generator, a seed, or None and return a Generator."""
+	if isinstance(rng, np.random.Generator):
+		return rng
+	return np.random.default_rng(rng)
+
+
+################################################################################
+def _constellation_array(M, kind="qam"):
+	"""Unit-average-power constellation as an array indexed by symbol label."""
+	kind = kind.lower()
+
+	if kind == "psk":
+		if M < 2:
+			raise ValueError("PSK needs M >= 2")
+		# M=2 gives BPSK (+1, -1); M=4 gives a rotated QPSK; M=8 gives 8-PSK
+		return np.exp(2j * np.pi * np.arange(M) / M)
+
+	if kind == "qam":
+		if M == 2:                       # BPSK
+			return np.array([-1.0, 1.0], dtype=complex)
+		M_sqrt = math.isqrt(M)
+		if M_sqrt * M_sqrt != M or (M_sqrt & (M_sqrt - 1)) != 0:
+			raise ValueError(
+				f"Square QAM needs M = 4, 16, 64, 256, ... (got {M}). "
+				"Use kind='psk' for 8-PSK etc.")
+		A = math.sqrt(3 / (2 * (M - 1)))          # gives unit avg power
+		levels = A * (2 * np.arange(M_sqrt) + 1 - M_sqrt)
+		# idx = j + i*M_sqrt  ->  real part from i, imag part from j
+		# (same labeling as the original version; not Gray coded)
+		return (levels[:, None] + 1j * levels[None, :]).reshape(-1)
+
+	raise ValueError("kind must be 'qam' or 'psk'")
+
+################################################################################
+
+def get_constellation(M, kind="qam"):
 	"""
-	Return N random M-QAM symbols
+	Return the constellation as a dict {label: complex point}.
+
+	Parameters
+	----------
+	M
+		Modulation order. kind='qam': 2 (BPSK), 4, 16, 64, 256, ...
+		kind='psk': any M >= 2 (2, 4, 8, ...)
+
+	kind
+		'qam' or 'psk'
+	"""
+	pts = _constellation_array(M, kind)
+	return {i: complex(p) for i, p in enumerate(pts)}
+
+def gen_rand_qam_symbols(N, M, *, kind="qam", rng=None, return_indices=False):
+	"""
+	Return N random M-ary symbols (unit average power).
 
 	Parameters
 	----------
 	N
 		The number of symbols to return
-	
+
 	M
 		The modulation order
-	
+
+	kind
+		'qam' (default; also gives BPSK for M=2) or 'psk'
+
+	rng
+		numpy Generator, integer seed, or None
+
+	return_indices
+		Also return the integer labels of the drawn symbols. Default False
+
 	Returns
 	-------
 	symbols
-		A set of N random M-QAM symbols
-	
+		A set of N random symbols
+
 	constellation
-		The constellation from which symbols are drawn.
+		The constellation from which symbols are drawn {label: point}
+
+	indices
+		(only if return_indices) labels of the drawn symbols
 	"""
-	constellation = {}
-	symbols = []
+	rng = _get_rng(rng)
+	pts = _constellation_array(M, kind)
+	idx = rng.integers(0, M, size=N)
+	symbols = pts[idx]
+	constellation = {i: complex(p) for i, p in enumerate(pts)}
 
-	# basic defs
-	order = math.ceil(math.log(M, 4))
-	M_clean = int(math.pow(4, order))
-	M_sqrt = int(math.sqrt(M_clean))
-	A = math.sqrt(3 / (2 * (M_clean - 1)))
-
-
-	# defining constellation
-	# Note: not gray coded
-	time_to_stop = 0
-	for i in range(M_sqrt):			# i determines a
-		
-		# check if we're over user specified M
-		if (time_to_stop == 1):
-			break
-
-		for j in range(M_sqrt):		# j determines b
-			idx = j + (i * M_sqrt)
-
-			if (idx >= M):
-				time_to_stop = 1
-				break
-
-			a = A * (2 * i + 1 - M_sqrt)
-			b = A * (2 * j + 1 - M_sqrt)
-
-			constellation[idx] = complex(a, b)
-
-	# Generate N symbols
-	for i in range(N):
-		symbols.append(constellation[random.randint(0, M - 1)])
-
-	return np.array(symbols), constellation
+	if return_indices:
+		return symbols, constellation, idx
+	return symbols, constellation
 
 ################################################################################
 # OFDM Subcarriers
 # Return lists of indices
 # Indices are in fft shifted form
-# this function might need some revising
 def get_subcarrier_indices(
-	num_subcarriers,
-	pilot_spacing,
-	num_nulls_dc=1,
-	num_nulls_lower=1,
-	num_nulls_upper=1):
+		num_subcarriers,
+		pilot_spacing,
+		num_nulls_dc=1,
+		num_nulls_lower=1,
+		num_nulls_upper=1,
+		*,
+		pilot_offset=0):
 	"""
-	This function is a helper function. It facilitates the construction of an
-	OFDM symbol by returning appropriate indices
+	Returns lists of OFDM indices
 
 	Parameters
 	----------
 	num_subcarriers
-		Number of sub carriers
+		Number of subcarriers K (must be even)
 
 	pilot_spacing
-		spacing between pilots
+		A pilot is placed on every pilot_spacing-th *occupied* subcarrier,
+		counting in increasing frequency. None or 0 disables pilots.
 
 	num_nulls_dc
-		number of DC nulls
+		Number of nulls around DC
 
 	num_nulls_lower
-		number of lower band nulls
+		Number of nulls at the lowest frequencies
 
 	num_nulls_upper
-		number of upper band nulls
-	
+		Number of nulls at the highest frequencies
+
+	pilot_offset
+		Index of the first pilot. Default 0
+
 	Returns
 	-------
 	idx_subs_data
@@ -108,98 +149,41 @@ def get_subcarrier_indices(
 	idx_subs_nulls
 		indices of null sub carriers
 	"""
-	indice_list = range(num_subcarriers)
-	indice_set = set(indice_list) # will be used for data indices
-	
-	idx_subs_nulls = [0, num_subcarriers // 2, num_subcarriers // 2 + 1]
-	indice_set -= set(idx_subs_nulls)
+	K = num_subcarriers
+	if K % 2 != 0:
+		raise ValueError("num_subcarriers must be even")
 
-	idx_subs_pilots = indice_list[3::pilot_spacing]
-	try:
-		idx_subs_pilots.pop(idx_subs_pilots.index(0)) # remove DC null if there
-		
-	except AttributeError:
-		pass
+	nulls = set()
 
-	indice_set -= set(idx_subs_nulls) # use this for data set
+	# DC nulls
+	for i in range(num_nulls_dc):
+		o = 0 if i == 0 else ((i + 1) // 2) * (1 if i % 2 == 1 else -1)
+		nulls.add(o % K)
 
-	idx_subs_data = list(indice_set)
+	# Band-edge guards
+	for i in range(num_nulls_lower):
+		nulls.add(K // 2 + i)
+	for i in range(num_nulls_upper):
+		nulls.add(K // 2 - 1 - i)
 
-	return np.asarray(idx_subs_data), np.asarray(idx_subs_pilots), np.asarray(idx_subs_nulls)
+	if len(nulls) >= K:
+		raise ValueError("Too many null subcarriers")
 
+	# Occupied bins listed in increasing frequency
+	freq_order = np.fft.fftshift(np.arange(K))
+	occupied = [int(b) for b in freq_order if b not in nulls]
+
+	if pilot_spacing:
+		pilots = occupied[pilot_offset::pilot_spacing]
+	else:
+		pilots = []
+	pilot_set = set(pilots)
+	data = [b for b in occupied if b not in pilot_set]
+
+	return (np.sort(np.asarray(data, dtype=int)),
+			np.sort(np.asarray(pilots, dtype=int)),
+			np.sort(np.asarray(sorted(nulls), dtype=int)))
 ################################################################################
-def get_OFDM_symbol(K, CP, M,
-    *,
-    pilot_spacing = 4,
-    sps = 1,
-	num_nulls_dc=1,
-	num_nulls_lower=1,
-	num_nulls_upper=1,
-	return_sequence = False):
-	"""
-		This function will return the complex baseband time domain of one OFDM 
-		symbol
-
-		Parameters
-		----------
-		K
-			Number of sub carriers
-		
-		pilot_spacing
-			Number of sub carriers in between pilots
-	
-		sps
-			Samples per symbol
-		
-		CP
-			Ratio of cyclic prefix length to ofdm symbol length
-
-		num_nulls_dc
-			Number of DC nulls
-
-		num_nulls_lower
-			Number of lower band nulls
-
-		num_nulls_upper
-			Number of upper band nulls
-
-		return_sequence
-			Whether or not to return the serial symbol sequence
-			default = False
-		"""
-	# Get indices of subcarriers
-	pilot_spacing = 4 # maybe should make this a parameter
-	idx_subs_data, idx_subs_pilots, idx_subs_nulls = get_subcarrier_indices(
-		K,
-		pilot_spacing,
-		num_nulls_dc=num_nulls_dc,
-		num_nulls_lower=num_nulls_lower,
-		num_nulls_upper=num_nulls_upper
-	)
-
-	# Generate symbols, pilots, and empty sequence
-	symbols,_ = gen_rand_qam_symbols(len(idx_subs_data), M)
-	pilots,_ = gen_rand_qam_symbols(len(idx_subs_pilots), M)
-	sequence = np.zeros(K * sps, dtype='complex')
-
-	# Populate the sequence
-	for idx, i in enumerate(idx_subs_data):
-		sequence[i*sps:(i+1)*sps] = symbols[idx]
-
-	for idx, i in enumerate(idx_subs_pilots):
-		sequence[i*sps:(i+1)*sps] = pilots[idx]
-
-	# Convert to OFDM
-	x_n = (1/np.sqrt(K * sps)) * np.fft.ifft(sequence) #k * sps cuz sps means more summations
-	L = math.floor(K * CP * sps)
-	cyclical_prefix = x_n[-L:]
-	x_n = np.concatenate((cyclical_prefix, x_n))
-
-	# Conditional return
-	if return_sequence:
-		return x_n, sequence
-	return x_n
-
 def get_OFDM_frame(N, K, CP, M,
 	*,
 	sps = 1,
@@ -241,8 +225,8 @@ def get_OFDM_frame(N, K, CP, M,
 
 	for i in range(N):
 		symbols.append(get_OFDM_symbol(K, CP, M, 
-		    sps=sps, 
-		    pilot_spacing=pilot_spacing, 
+			sps=sps, 
+			pilot_spacing=pilot_spacing, 
 			num_nulls_dc=num_nulls_dc,
 			num_nulls_lower=num_nulls_lower,
 			num_nulls_upper=num_nulls_upper))

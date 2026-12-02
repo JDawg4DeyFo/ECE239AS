@@ -7,7 +7,7 @@ import numpy as np
 import math
 import random
 ################################################################################
-def AWGN_channel(x, var):
+def AWGN_channel(x, snr_db):
 	"""
 	Add White Gaussian Noise to the input signal
 
@@ -16,8 +16,8 @@ def AWGN_channel(x, var):
 	x
 		The input signal
 
-	var
-		Noise variance
+	snr_db
+		Target SNR in dB
 	
 	Returns
 	-------
@@ -28,8 +28,9 @@ def AWGN_channel(x, var):
 	# Generate the noise
 	rng = np.random.default_rng()
 
-	sigma = np.sqrt(var) # square root of variance
-	noise = rng.normal(size = len(x), scale = sigma) + 1j*rng.normal(size = len(x), scale = sigma)
+	p = np.mean(np.abs(x) ** 2)
+	var = p / 10 ** (snr_db/10)
+	noise = np.sqrt(var/2) * (rng.standard_normal(len(x)) + 1j * rng.standard_normal(len(x)))
 
 	y = x + noise
 	return y
@@ -72,7 +73,7 @@ def multipath_channel(x, taps, maxdelay, fc,
 		return x
 	# Otherwise, we have to append some multipath components
 	
-	y = np.zeros(len(x) + maxdelay)
+	y = np.zeros(len(x) + maxdelay, dtype='complex')
 	delays = np.zeros(len(x))
 	# Add multipath components
 	for i in range(taps - 1):
