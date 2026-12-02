@@ -183,52 +183,205 @@ def get_subcarrier_indices(
 	return (np.sort(np.asarray(data, dtype=int)),
 			np.sort(np.asarray(pilots, dtype=int)),
 			np.sort(np.asarray(sorted(nulls), dtype=int)))
+
+################################################################################
+def get_OFDM_symbol(K, CP, M,
+					*,
+					pilot_spacing=4,
+					sps=1,
+					num_nulls_dc=1,
+					num_nulls_lower=1,
+					num_nulls_upper=1,
+					kind="qam",
+					pilot_mode="fixed",
+					pilot_seed=0,
+					normalize=True,
+					rng=None,
+					return_sequence=False):
+	"""
+	Return the complex baseband time-domain samples of one OFDM symbol
+
+	Parameters
+	----------
+	K
+		Number of sub carriers
+
+	CP
+		Ratio of cyclic prefix length to OFDM symbol
+
+	M
+		Modulation order of the data subcarriers
+
+	pilot_spacing
+		A pilot on every pilot_spacing-th occupied subcarrier
+
+	sps
+		Samples per symbol
+
+	num_nulls_dc, num_nulls_lower, num_nulls_upper
+		Number of DC / lower-edge / upper-edge null subcarriers
+
+	kind
+		'qam' or 'psk' for the data subcarriers
+
+	pilot_mode
+		'fixed'  : known BPSK pilots, identical in every OFDM symbol
+				   (generated from pilot_seed)
+		'random' : fresh random M-ary symbols each time
+
+	pilot_seed
+		Seed for the fixed pilot sequence
+
+	normalize
+		If True the time-domain signal has unit average power, otherwise IFFT is
+		unitary
+
+	rng
+		numpy Generator, integer seed, or None
+
+	return_sequence
+		Whether or not to return the length-K frequency-domain symbol vector
+
+	Returns
+	-------
+	x_n
+		Time-domain samples, length K*sps + CP length
+
+	sequence
+		(only if return_sequence) Frequency-domain symbols on the K logical
+		subcarriers, standard FFT order, zeros on nulls
+	"""
+	rng = _get_rng(rng)
+
+	idx_data, idx_pilots, idx_nulls = get_subcarrier_indices(
+		K, pilot_spacing,
+		num_nulls_dc=num_nulls_dc,
+		num_nulls_lower=num_nulls_lower,
+		num_nulls_upper=num_nulls_upper)
+
+	# Data and pilot values
+	data, _ = gen_rand_qam_symbols(len(idx_data), M, kind=kind, rng=rng)
+
+	if pilot_mode == "fixed":
+		prng = np.random.default_rng(pilot_seed)
+		pilots = prng.choice([-1.0, 1.0], size=len(idx_pilots)).astype(complex)
+	elif pilot_mode == "random":
+		pilots, _ = gen_rand_qam_symbols(len(idx_pilots), M, kind=kind, rng=rng)
+	else:
+		raise ValueError("pilot_mode must be 'fixed' or 'random'")
+
+	sequence = np.zeros(K, dtype=complex)
+	sequence[idx_data] = data
+	sequence[idx_pilots] = pilots
+
+	# Oversample by zero-padding the middle of the spectrum
+	N = K * sps
+	X = np.zeros(N, dtype=complex)
+	X[:K // 2] = sequence[:K // 2]          # DC and positive freqs
+	X[N - K // 2:] = sequence[K // 2:]      # negative freqs
+
+	# Unitary IFFT, optionally rescaled to unit average power
+	n_active = len(idx_data) + len(idx_pilots)
+	if n_active == 0:
+		raise ValueError("No active subcarriers")
+	x_n = np.fft.ifft(X) * np.sqrt(N)
+	if normalize:
+		x_n = x_n * np.sqrt(N / n_active)
+
+	# Cyclic prefix (guard L == 0 explicitly; x[-0:] would be the whole symbol)
+	L = int(round(N * CP))
+	if L < 0 or L > N:
+		raise ValueError("CP must be between 0 and 1")
+	x_n = np.concatenate((x_n[N - L:], x_n))
+
+	if return_sequence:
+		return x_n, sequence
+	return x_n
+
+
 ################################################################################
 def get_OFDM_frame(N, K, CP, M,
-	*,
-	sps = 1,
-	pilot_spacing = 4,
-	num_nulls_dc=1,
-	num_nulls_lower=1,
-	num_nulls_upper=1,):
+				   *,
+				   sps=1,
+				   pilot_spacing=4,
+				   num_nulls_dc=1,
+				   num_nulls_lower=1,
+				   num_nulls_upper=1,
+				   kind="qam",
+				   pilot_mode="fixed",
+				   pilot_seed=0,
+				   normalize=True,
+				   rng=None,
+				   return_info=False):
 	"""
-	This function will return the complex baseband time domain of one general
-	OFDM frame
+	Return the complex baseband time-domain samples of one OFDM frame
+	(N back-to-back OFDM symbols, each with its own CP).
 
 	Parameters
 	----------
 	N
-		Number of symbols
-		
-	K
-		Number of sub carriers
-	
-	pilot_spacing
-		Number of sub carriers in between pilots
+		Number of OFDM symbols
 
-	sps
-		Samples per symbol
-	
-	CP
-		Ratio of cyclic prefix length to ofdm symbol length
+	K, CP, M, sps, pilot_spacing, num_nulls_*, kind, pilot_mode, pilot_seed,
+	normalize
+		See get_OFDM_symbol
 
-	num_nulls_dc
-		Number of DC nulls
+	rng
+		numpy Generator, integer seed, or None. One generator is shared by
+		all symbols, so a seed makes the whole frame reproducible.
 
-	num_nulls_lower
-		Number of lower band nulls
+	return_info
+		Also return a dict of ground truth for scoring estimators/classifiers:
+		K, sps, fft_len, cp_len, symbol_len, M, kind, constellation,
+		sequences (N x K frequency-domain symbols, FFT order),
+		idx_data, idx_pilots, idx_nulls
 
-	num_nulls_upper
-		Number of upper band nulls
+	Returns
+	-------
+	frame
+		Concatenated time-domain samples
+
+	info
+		(only if return_info) ground-truth dict
 	"""
+	rng = _get_rng(rng)
 	symbols = []
+	sequences = []
 
-	for i in range(N):
-		symbols.append(get_OFDM_symbol(K, CP, M, 
-			sps=sps, 
-			pilot_spacing=pilot_spacing, 
+	for _ in range(N):
+		x, seq = get_OFDM_symbol(
+			K, CP, M,
+			sps=sps,
+			pilot_spacing=pilot_spacing,
 			num_nulls_dc=num_nulls_dc,
 			num_nulls_lower=num_nulls_lower,
-			num_nulls_upper=num_nulls_upper))
+			num_nulls_upper=num_nulls_upper,
+			kind=kind,
+			pilot_mode=pilot_mode,
+			pilot_seed=pilot_seed,
+			normalize=normalize,
+			rng=rng,
+			return_sequence=True)
+		symbols.append(x)
+		sequences.append(seq)
 
-	return np.concatenate(symbols)
+	frame = np.concatenate(symbols)
+
+	if not return_info:
+		return frame
+
+	idx_data, idx_pilots, idx_nulls = get_subcarrier_indices(
+		K, pilot_spacing,
+		num_nulls_dc=num_nulls_dc,
+		num_nulls_lower=num_nulls_lower,
+		num_nulls_upper=num_nulls_upper)
+	fft_len = K * sps
+	cp_len = int(round(fft_len * CP))
+	info = {
+		"K": K, "sps": sps, "fft_len": fft_len, "cp_len": cp_len,
+		"symbol_len": fft_len + cp_len, "M": M, "kind": kind,
+		"constellation": get_constellation(M, kind),
+		"sequences": np.array(sequences),
+		"idx_data": idx_data, "idx_pilots": idx_pilots, "idx_nulls": idx_nulls,
+	}
+	return frame, info
