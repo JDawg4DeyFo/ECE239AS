@@ -9,6 +9,10 @@ import matplotlib.pyplot as plt
 import random
 import math
 
+# TODO:
+# * rewrite with revised OFDM library
+# from OFDM import *
+
 ################################################################################
 ## Helper functions
 ################################################################################
@@ -192,6 +196,24 @@ def linear_interp(array):
 
 	return array
 
+# written by claude
+def process(rx_symbols, idx_data_only):
+    evm = np.zeros(len(CP))
+    all_bins = np.arange(K * sps)
+    for idx, rx in enumerate(rx_symbols):
+        L = int(CP[idx] * sps)
+        r = rx[L : L + K * sps]                    # strip CP, keep exactly K samples
+        Y = np.sqrt(K * sps) * np.fft.fft(r)       # matches your 1/sqrt(K*sps) TX scaling
+
+        Hp = Y[idx_subs_pilots] / sequence[idx_subs_pilots]
+        H = (np.interp(all_bins, idx_subs_pilots, Hp.real)
+             + 1j * np.interp(all_bins, idx_subs_pilots, Hp.imag))
+
+        X_hat = Y / H
+        err = X_hat[idx_data_only] - sequence[idx_data_only]
+        evm[idx] = np.sqrt(np.mean(np.abs(err)**2) / np.mean(np.abs(sequence[idx_data_only])**2))
+    return evm
+
 ### setup code referenced from https://wireless.ee.ucla.edu/remoterf/
 # ---------------------------------------------------------------
 # Digital communication system parameters.
@@ -343,8 +365,8 @@ OFDM_symbols = [0] * len(CP)
 
 # populate OFDM structure
 for idx, CP_i in enumerate(CP):
-	L = math.floor(K * CP_i * sps)
-	cyclical_prefix = OFDM_baseline[-L:]
+	L = math.floor(CP_i * sps)
+	cyclical_prefix = OFDM_baseline[len(OFDM_baseline)-L:]
 	OFDM_symbols[idx] = np.concatenate((cyclical_prefix, OFDM_baseline))
 
 ################################################################################
@@ -420,127 +442,24 @@ for idx, O_symbol in enumerate(OFDM_symbols):
 plt.figure()
 plt.title("EVM vs CP")
 
+idx_data_only = np.setdiff1d(idx_subs_data, np.concatenate([idx_subs_pilots, idx_subs_nulls]))
+
 if sdr1:
-	EVM1 = [0] * len(CP)
-	for idx, O_symbol in enumerate(OFDM_symbols_RX1):
-		# Discard CP
-		O_symbol = O_symbol[CP[idx]:]
-
-		# Take DFT
-		O_symbol = np.sqrt(K) *sps* np.fft.fft(O_symbol)
-		# if it is eneded, revise OFDM.py
-
-		# Channel correction
-		# We can find certain values of h[k] from pilotss
-		# This becomes a problem of interpolation between known h[k]'s
-		# initialize
-		h = np.zeros(len(O_symbol), dtype='complex')
-		
-		# known values
-		for i in idx_subs_pilots:
-			h[i] = O_symbol[i] / OFDM_baseline[i]
-		
-		# interpolations
-		h = linear_interp(h)
-		h = np.where(h == 0, 0.001, h)
-
-		#equalize
-		equalized_symbol = O_symbol / h
-
-		# EVM is really high... I think 0 vals of h are messing up.
-		# would debug but pc keeps shutting down
-		# quick fix for now
-		difference = np.abs(equalized_symbol - OFDM_baseline[i])
-		difference = np.where(h==0.001, 0, difference)
-		
-		EVMi = np.sum(np.abs(difference))
-		EVM1[idx] = EVMi
-
+	evm = 20 * np.log10(process(OFDM_symbols_RX1, idx_data_only))
 	# Plot the EVM curve
-	plt.plot(CP, 10 * np.log10(EVM1), label = "Single-tap")
+	plt.plot(evm, label ="Loopback")
 	plt.grid(True)
 	
 if sdr2:
-	EVM2 = [0] * len(CP)
-	for idx, O_symbol in enumerate(OFDM_symbols_RX2):
-		# Discard CP
-		O_symbol = O_symbol[CP[idx]:]
-
-		# Take DFT
-		O_symbol = np.sqrt(K) * np.fft.fft(O_symbol)
-		# if it is eneded, revise OFDM.py
-
-		# Channel correction
-		# We can find certain values of h[k] from pilotss
-		# This becomes a problem of interpolation between known h[k]'s
-		# initialize
-		h = np.zeros(len(O_symbol), dtype='complex')
-		
-		# known values
-		for i in idx_subs_pilots:
-			h[i] = O_symbol[i] / OFDM_baseline[i]
-		
-		# interpolations
-		h = linear_interp(h)
-		h = np.where(h == 0, 0.001, h)
-
-		#equalize
-		equalized_symbol = O_symbol / h
-
-		# EVM is really high... I think 0 vals of h are messing up.
-		# would debug but pc keeps shutting down
-		# quick fix for now
-		difference = np.abs(equalized_symbol - OFDM_baseline[i])
-		difference = np.where(h==0.001, 0, difference)
-		
-		EVMi = np.sum(np.abs(difference))
-		EVM2[idx] = EVMi
-
-	# Plot everything
-	plt.plot(CP, 10 * np.log10(EVM2), label = "Multi-tap")
+	evm = 20 * np.log10(process(OFDM_symbols_RX2, idx_data_only))
+	# Plot the EVM curve
+	plt.plot(evm, label ="Multi-tap 1")
 	plt.grid(True)
 
 if sdr3:
-	EVM3 = [0] * len(CP)
-	for idx, O_symbol in enumerate(OFDM_symbols_RX3):
-		# Discard CP
-		O_symbol = O_symbol[CP[idx]:]
-
-		# Take DFT
-		O_symbol = np.sqrt(K) * np.fft.fft(O_symbol)
-		# if it is eneded, revise OFDM.py
-
-		# Channel correction
-		# We can find certain values of h[k] from pilotss
-		# This becomes a problem of interpolation between known h[k]'s
-		# initialize
-		h = np.zeros(len(O_symbol), dtype='complex')
-		
-		# known values
-		for i in idx_subs_pilots:
-			h[i] = O_symbol[i] / OFDM_baseline[i]
-		
-		# interpolations
-		h = linear_interp(h)
-		h = np.where(h == 0, 0.001, h)
-
-		#equalize
-		equalized_symbol = O_symbol / h
-
-		#EVM
-		EVMi = 0
-		
-		# EVM is really high... I think 0 vals of h are messing up.
-		# would debug but pc keeps shutting down
-		# quick fix for now
-		difference = np.abs(equalized_symbol - OFDM_baseline[i])
-		difference = np.where(h==0.001, 0, difference)
-		
-		EVMi = np.sum(np.abs(difference))
-		EVM3[idx] = EVMi
-
-	# Plot everything
-	plt.plot(CP, 10 * np.log10(EVM3), label = "Multi-tap 2")
+	evm = 20 * np.log10(process(OFDM_symbols_RX3, idx_data_only))
+	# Plot the EVM curve
+	plt.plot(evm, label ="Multi-tap 2")
 	plt.grid(True)
 
 plt.xlabel("len(CP)")

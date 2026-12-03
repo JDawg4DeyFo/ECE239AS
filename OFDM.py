@@ -1,8 +1,9 @@
 # File: OFDM.py
 # Author: Jacob Dennon
 # Date: November 12th, 2026
-# Description: This file will define all the helper functions required for the
-# project simulations.
+# Description: This file will define all the OFDM helper functions required for 
+# the project simulations.
+# Revised by Claude Dec 1st
 import numpy as np
 import math
 import random
