@@ -2,33 +2,26 @@
 # Author: Jacob Dennon
 # Date: December 3rd, 2026
 # Description: Testing for parameterization functions.
-#
-# Focus: the correlation width of the tau = 0 spike of the second order
-# cyclostationarity (alpha = 0, i.e. the autocorrelation) of an OFDM frame.
-# The useful OFDM symbol duration search must only look at lags beyond it.
-#
-# Theory (used as ground truth below)
-# -----------------------------------
-# With random data on the active subcarriers k (signed bin index) and FFT size
-# Nf = K * sps, symbol length Ns = Nf + Ncp, the time-averaged autocorrelation
-# is, for 0 <= tau < Ns,
-#
-#	R(tau) = D(tau) * (1 - tau / Ns),	D(tau) = mean_k exp(j 2 pi k tau / Nf)
-#
-# D is a Dirichlet kernel, periodic in Nf. Its main lobe around tau = 0 is the
-# "correlation width": first null at tau ~ Nf / n_active ~ sps. Its copy at
-# tau = Nf is the CP peak, of height ~ Ncp / Ns. White noise only adds to
-# R(0); every other lag is unbiased.
 import OFDM
 import parameterization
 import numpy as np
 import matplotlib.pyplot as plt
 import channel
+import math
 
 ################################################################################
 ## Helpers
 ################################################################################
 def make_frame(N, K, CP, M, sps, snr_db=None, pilot_mode="random", seed=0):
+	"""Return (rx frame, ground-truth info)."""
+	frame, info = OFDM.get_OFDM_frame(N, K, CP, M, sps=sps,
+		pilot_mode=pilot_mode, rng=seed, return_info=True)
+	if snr_db is not None:
+		frame = channel.AWGN_channel(frame, snr_db)
+	return frame, info
+
+# same as above, but with fixed pilots for each OFDM symbol
+def make_frame_fixed(N, K, CP, M, sps, snr_db=None, pilot_mode="fixed", seed=0):
 	"""Return (rx frame, ground-truth info)."""
 	frame, info = OFDM.get_OFDM_frame(N, K, CP, M, sps=sps,
 		pilot_mode=pilot_mode, rng=seed, return_info=True)
@@ -56,6 +49,41 @@ def width_first_null(R):
 	so the noise spike does not move it."""
 	a = np.abs(R)
 	return int(np.argmax(a[1:-1] < a[2:])) + 1
+
+def nth_null(R, n):
+	"""
+	Lag of the n-th null (local minimum) of |R| for tau >= 1. n = 1 gives the
+	same result as width_first_null. Like it, R(0) is ignored, so the noise
+	spike does not move it. Raises ValueError if R has fewer than n nulls,
+	so pass enough lags (the m-th null is near m * Nf / n_active).
+	"""
+	a = np.abs(R)
+	# tau is a local minimum if a[tau-1] > a[tau] <= a[tau+1]
+	mins = np.flatnonzero((a[1:-1] < a[:-2]) & (a[1:-1] <= a[2:])) + 1
+	if len(mins) < n:
+		raise ValueError(f"only {len(mins)} nulls in {len(a)} lags, need {n}")
+	return int(mins[n - 1])
+
+def find_peaks(a, min_height, min_sep, tau_start=1):
+	"""
+	Indices of local maxima of a[tau] for tau >= tau_start, keeping only peaks
+	>= min_height and, within any min_sep window, only the tallest one (so the
+	Dirichlet sidelobes around a big peak are not reported as separate peaks).
+	Returned in increasing tau.
+	"""
+	a = np.asarray(a)
+	loc = np.flatnonzero((a[1:-1] > a[:-2]) & (a[1:-1] >= a[2:])) + 1
+	loc = loc[(loc >= tau_start) & (a[loc] >= min_height)]
+	keep = []
+	for i in loc[np.argsort(-a[loc])]:	# tallest first
+		if all(abs(i - j) > min_sep for j in keep):
+			keep.append(int(i))
+	return np.array(sorted(keep), dtype=int)
+
+def nearest_multiple(tau, period):
+	"""(m, tau - m*period) for the multiple m*period closest to tau."""
+	m = int(round(tau / period))
+	return m, tau - m * period
 
 def true_width(info):
 	"""First null of the noiseless theoretical curve."""
@@ -95,6 +123,7 @@ for ax, lim in ((ax0, max_tau), (ax1, 6 * w_true)):
 	ax.axvline(w_thr, color="tab:orange", ls=":", label=f"10% threshold: {w_thr}")
 	ax.axvline(w_null, color="tab:red", label=f"first null: {w_null}")
 	ax.set_xlabel("tau [samples]")
+	ax.set_ylabel("C[0, tau]")
 	ax.grid(True)
 ax0.axvline(info["fft_len"], color="k", alpha=0.3, label=f"Nf = {info['fft_len']}")
 ax0.legend()
@@ -161,5 +190,65 @@ for pilot_mode in ["random", "fixed"]:
 			Nu_hat = tau_min + int(np.argmax(R[tau_min:]))
 			cells.append(f"{'ok ' if abs(Nu_hat - Nf) <= 1 else 'BAD'} {Nu_hat:4d}")
 		print(f"  {pilot_mode:6s} | {cp:.4f} | " + " | ".join(cells))
+
+
+################################################################################
+## Test 5: noiseless correlation width vs theory
+################################################################################
+# We've seen that having fixed pilots can result in "false" peaks in the cyclic
+# correlation of the OFDM frame. This will mess up the useful symbol length
+# estimation. I'm curious to see how the fixed pilots show up in the correlation
+# curve.
+#
+# We should see strong peaks at multiples of Ns = Nu(1 + CP)
+# Nu = K * sps
+# Frame and correlation
+#
+# After testing, we found sub pilot peaks, which occur at Nf / pilot spacing (4).
+
+frame, info = make_frame_fixed(N, K, CP, M, sps)
+R = parameterization.cyclic_autocorrelation(frame, max_tau)
+w_true = true_width(info)
+
+# Find the pilot peaks, sub pilot peaks, and useful symbol peaks
+pilot_peaks = np.arange(1,3) * info["symbol_len"]
+subpilot_peaks = np.arange(1, math.floor(max_tau/(info["fft_len"]/4))) * info["fft_len"] / 4
+nf_peaks = np.arange(1, 3) * info["fft_len"]
+
+print("\nTest 5: Fixed Pilots")
+# Collect every peak past the main lobe and its first few sidelobes, then label
+# it against the candidate periods. Besides Nf (CP) and Ns (pilots repeating
+# every symbol), a pilot on every pilot_spacing-th subcarrier makes the pilot
+# waveform almost periodic in Nf / pilot_spacing. "Almost", because the comb
+# spacing is 5 bins instead of 4 across the DC null, which shifts those peaks a
+# few samples off the exact multiples.
+pilot_spacing = 4	# OFDM.get_OFDM_frame default
+Nf, Ns = info["fft_len"], info["symbol_len"]
+Np = Nf // pilot_spacing
+a = np.abs(R)
+# peaks = find_peaks(a, min_height=0.02, min_sep=5 * w_true, tau_start=5 * w_true)
+
+# print(f"  Nf = {Nf}, Ns = {Ns}, Nf/pilot_spacing = {Np}")
+# print("   tau | |R(tau)| | nearest m*Nf | nearest m*Ns | nearest m*Nf/ps")
+# for p in peaks:
+# 	cols = []
+# 	for period in (Nf, Ns, Np):
+# 		m, off = nearest_multiple(p, period)
+# 		cols.append(f"{m:2d} {off:+5d}")
+# 	print(f"  {p:4d} | {a[p]:8.3f} | " + " | ".join(f"{c:>12s}" for c in cols))
+
+# plot stuff
+fig, ax = plt.subplots(figsize=(9, 7))
+fig.suptitle(f"Test 5: fixed pilots, sps = {sps}, noiseless")
+ax.plot(np.abs(R[:max_tau]))
+ax.set_xlabel("tau [samples]")
+ax.set_ylabel("C[0, tau]")
+ax.grid(True)
+ax.vlines(nf_peaks, np.min(R), np.max(R), color="red", label="useful symbol peaks")
+ax.vlines(pilot_peaks, np.min(R), np.max(R),color = 'orange', label='pilot peaks')
+ax.vlines(subpilot_peaks, np.min(R) / 2, np.max(R) / 2,color = 'blue', label='sub-pilot peaks')
+ax.legend()
+fig.tight_layout()
+
 
 plt.show()
