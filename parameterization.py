@@ -124,7 +124,7 @@ def chaudhari_sample_guess(frame):
 
 	return Nu_hat
 
-def chuadhari_symbol_and_cp_guess(frame, Nu):
+def chuadhari_symbol_and_cp_guess(frame, Nu, num_peaks = 3):
 	"""
 	Returns a guess for the complex BB TD OFDM symbol length and CP length
 
@@ -136,6 +136,9 @@ def chuadhari_symbol_and_cp_guess(frame, Nu):
 	Nu
 		Guess for useful symbol length. Calculated from chuadhari_sample_gues().
 
+	num_peaks
+		Number of peaks to average result over
+
 	Returns
 	-------
 	Ns_hat
@@ -144,10 +147,37 @@ def chuadhari_symbol_and_cp_guess(frame, Nu):
 	Ncp_hat
 		Cyclic prefix length guess
 	"""
+	# This helper function finds the i-th harmonic of the symbol period
+	def i_th_symbol_period(Cy, Tu, i):
+		# Chaudhari assumes alpha must be between Tu and 1.5 Tu (CP < 1/2)
+		alpha_min = i / (1.5 * Tu)
+		alpha_max = i / Tu
 
+		# Convert alpha values to kdx values for Cy bins
+		K = len(Cy)
+		k_min = np.round(alpha_min * K).astype(int)
+		k_max = np.round(alpha_max * K).astype(int)
 
-	Ns_hat = 0
-	Ncp_hat = 0
+		# Find best peak
+		k_guess = np.argmax(np.abs(Cy[k_min:k_max]))
+		# alpha_guess = k_guess / K
+		# Tsi_hat = 1 / alpha_guess
+		Tsi_hat = K / k_guess
+		
+		return Tsi_hat
+
+	# Make period guess over number of peaks
+	# for num peaks = 3, we want [1, 2, 3] not [0, 1, 2]
+	i = np.arange(num_peaks + 1)
+	Tsi_hat = np.zeros(num_peaks)
+	Tu = Nu # assuming Fs = 1
+	for idx in i:
+		Tsi_hat[idx - 1] = i_th_symbol_period(frame, Tu, idx)
+
+	Ts_hat = np.sum(Tsi_hat) / np.sum(i)
+	Ns_hat = Ts_hat # assuming Fs = 1
+	Ncp_hat = Ns_hat - Nu
+
 	return Ns_hat, Ncp_hat
 
 	
@@ -177,6 +207,11 @@ def chaudhari_parameterization(frame):
 
 	# 1.) useful symbol length
 	Nu_hat = chaudhari_sample_guess(frame)
+
+	# 2.) symbol length and 3.) cyclic prefix
+	Ns_hat, Ncp_hat = chuadhari_symbol_and_cp_guess(frame, Nu_hat, num_peaks=3)
+
+	# 4.) Number of sub carriers
 
 
 	params = 0
