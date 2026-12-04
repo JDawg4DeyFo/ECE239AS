@@ -63,7 +63,7 @@ def cyclic_autocorrelation(x, max_tau, alpha=0):
 ################################################################################
 ## Chaudhari (2022)
 ################################################################################
-def chaudhari_sample_guess(frame, sps):
+def chaudhari_sample_guess(frame):
 	"""
 	Returns a guess for useful samples in an OFDM symbol. Calculated through
 	second-order cyclostationarity.
@@ -83,7 +83,7 @@ def chaudhari_sample_guess(frame, sps):
 	"""
 	# Find the sample guess from the ordinary auto correlation (alpha = 0)
 	# Nu_hat = arg tau max Cy[0, tau]
-	max_tau = len(frame) / 2 # worst case is a two symbol frame
+	max_tau = len(frame) // 2 # worst case is a two symbol frame
 	Cy = cyclic_autocorrelation(frame, max_tau, alpha = 0)
 	
 	# We need a min_tau to prevent the decay of R(0) from triggering a false
@@ -93,19 +93,63 @@ def chaudhari_sample_guess(frame, sps):
 	min_tau = nth_null(Cy, 4)
 	
 	# Make our guess
-	Nu_hat = np.argmax(Cy[min_tau:])
+	Nu_hat = np.argmax(np.abs(Cy[min_tau:])) + min_tau
 
 	return Nu_hat
 
-def chaudhari_parameterization():
+def chuadhari_symbol_and_cp_guess(frame, Nu):
+	"""
+	Returns a guess for the complex BB TD OFDM symbol length and CP length
+
+	Parameters
+	----------
+	frame
+		OFDM frame
+
+	Nu
+		Guess for useful symbol length. Calculated from chuadhari_sample_gues().
+
+	Returns
+	-------
+	Ns_hat
+		OFDM symbol legnth guess
+
+	Ncp_hat
+		Cyclic prefix length guess
+	"""
+
+
+	Ns_hat = 0
+	Ncp_hat = 0
+	return Ns_hat, Ncp_hat
+
+	
+
+def chaudhari_parameterization(frame):
+	"""
+	Blindly returns parameters of an OFDM frame.
+
+	Parameters
+	----------
+	frame
+		Blind OFDM frame
+
+	Returns
+	-------
+	Nu_hat
+		useful symbol duration
+	"""
 
 	# Flow of parameterization
-	# useful symbol length
-	# symbol length
-	# cyclic prefix
-	# # of subcarrier
-	# oversampling factor
-	# sync and MC
+	# 1: useful symbol length
+	# 2: symbol length
+	# 3: cyclic prefix
+	# 4: number of subcarriers
+	# 5: oversampling factor
+	# 6: sync and MC
+
+	# 1.) useful symbol length
+	Nu_hat = chaudhari_sample_guess(frame)
 
 
 	params = 0
