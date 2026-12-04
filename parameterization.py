@@ -22,6 +22,33 @@ def nth_null(R, n):
 		raise ValueError(f"only {len(mins)} nulls in {len(a)} lags, need {n}")
 	return int(mins[n - 1])
 
+def cyclic_autocorrelation_alpha(x, tau):
+	"""
+	Second order cyclic autocorrelation for a given tau. Array values vary by
+	alpha
+
+		C[alpha] = 1/(L - tau) * sum_n x[n + tau] x*[n] e^{-j 2 pi alpha n}
+
+	Parameters
+	----------
+	x
+		Input signal, length L
+
+	tau
+		Lag to compute second order cyclic auotcorrelation at
+
+	Returns
+	-------
+	C
+		Complex array C[k] of len(alpha) for a given tau.
+		alpha = k / len(x - tau)
+	"""
+	x = np.asarray(x, dtype=complex)
+	# compute FFT of lag
+	p = x[tau:] * np.conj(x[:len(x)-tau])
+	C = np.fft.fft(p) / len(p)
+	return C
+
 def cyclic_autocorrelation(x, max_tau, alpha=0):
 	"""
 	Second order cyclic autocorrelation for every lag 0 <= tau < max_tau at

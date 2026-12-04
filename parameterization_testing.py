@@ -251,4 +251,73 @@ ax.legend()
 fig.tight_layout()
 
 
+################################################################################
+## Test 7: noiseless cyclic frequency peaks
+################################################################################
+# In theory the first peak of the cyclic frequency correlation at tau = Nu
+# should give us the frequency of the OFDM symbol. In practice however, the
+# authors state that this doesn't give performance. I would like to see what
+# the correlation function looks like in a noisy case over a range of cyclic
+# frequencies.
+#
+# Further tests could be done to quantify performance based on how many peaks
+# are used to find the OFDM symbol frequency.
+
+# Create frame and extract ground truth values
+frame, info = make_frame_fixed(N, K, CP, M, sps)
+Nu = info["fft_len"]
+Ns = info["symbol_len"]
+
+# Get the second-order correlation
+Cy = parameterization.cyclic_autocorrelation_alpha(frame, Nu)
+
+# Plot the results
+max_alpha = 10 / Ns
+n_alpha = len(Cy)                                   # = len(frame) - Nu
+k_peaks = np.round(np.arange(1, 10) * n_alpha / Ns).astype(int)
+max_k = math.floor(max_alpha * n_alpha)
+fig, ax = plt.subplots(figsize=(9, 7))
+fig.suptitle(f"Test 7: Cyclic Frequency Peaks, noiseless")
+ax.plot(np.abs(Cy[:max_k]), label="Cyclic Correlation")
+ax.set_xlabel("k-th frequency bin")
+ax.set_ylabel("C[Nu, k]")
+ax.scatter(k_peaks, np.abs(Cy[k_peaks]), s=150, facecolors="none",
+           edgecolors="red", linewidths=2, zorder=3,
+           label="OFDM symbol frequency harmonics")
+ax.grid(True)
+ax.legend()
+fig.tight_layout()
+
+
+################################################################################
+## Test 8: noisy cyclic frequency peaks
+################################################################################
+# Now we consider the noisy case from test 7.
+snr_db = 3
+frame, info = make_frame_fixed(N, K, CP, M, sps)
+frame = channel.AWGN_channel(frame, snr_db)
+Nu = info["fft_len"]
+Ns = info["symbol_len"]
+
+# Get the second-order correlation
+Cy = parameterization.cyclic_autocorrelation_alpha(frame, Nu)
+
+# Plot the results
+max_alpha = 10 / Ns
+n_alpha = len(Cy)                                   # = len(frame) - Nu
+k_peaks = np.round(np.arange(1, 10) * n_alpha / Ns).astype(int)
+max_k = math.floor(max_alpha * n_alpha)
+fig, ax = plt.subplots(figsize=(9, 7))
+fig.suptitle(f"Test 7: Cyclic Frequency Peaks, snr = {snr_db}")
+ax.plot(np.abs(Cy[:max_k]), label="Cyclic Correlation")
+ax.set_xlabel("k-th frequency bin")
+ax.set_ylabel("C[Nu, k]")
+ax.scatter(k_peaks, np.abs(Cy[k_peaks]), s=150, facecolors="none",
+           edgecolors="red", linewidths=2, zorder=3,
+           label="OFDM symbol frequency harmonics")
+ax.grid(True)
+ax.legend()
+fig.tight_layout()
+
+
 plt.show()
