@@ -319,5 +319,15 @@ ax.grid(True)
 ax.legend()
 fig.tight_layout()
 
+################################################################################
+## Test 9: noiseless symbol and cyclic prefix length guess
+################################################################################
+# Test the accuracy of the symbol and cp guess in noiseless environment
+
+################################################################################
+## Test 10: noisy symbol and cyclic prefix length guess
+################################################################################
+# Test the accuracy of the symbol and cp guess in a noisy environment
+
 
 plt.show()

@@ -207,11 +207,36 @@ def chaudhari_parameterization(frame):
 
 	# 1.) useful symbol length
 	Nu_hat = chaudhari_sample_guess(frame)
+	Tu_hat = Nu_hat # Fs = 1
 
 	# 2.) symbol length and 3.) cyclic prefix
 	Ns_hat, Ncp_hat = chuadhari_symbol_and_cp_guess(frame, Nu_hat, num_peaks=3)
 
 	# 4.) Number of sub carriers
+	# first we need estimate of BW
+	# can do this from FFT (right approach?)
+	# Find the k which gives us a signal containing 99% of the spectral power
+	FRAME = np.fft.fft(frame)
+	FRAME = FRAME[0: len(FRAME) / 2] # only consider positive frequencies
+	power99 = np.sum(np.square(np.abs(FRAME))) * .99
+	# use culmative sum to find 99 power mark
+	powercumsum = np.cumsum(np.square(np.abs(FRAME)))
+	k99 = np.argmax(powercumsum > power99)
+
+	# convert k 99 to bandwidth guess
+	BW_hat = k99 * 2 / len(FRAME)
+
+	# estimate number of subcarriers, K_hat
+	K_hat = 2**(np.round(np.log2(BW_hat * Tu_hat)).astype(int))
+
+	# 5.) Oversampling factor (sps) estimation
+	rho_hat =  np.round(Nu_hat / K_hat).astype(int)
+
+
+	# which feeds into fine estimation
+
+
+
 
 
 	params = 0

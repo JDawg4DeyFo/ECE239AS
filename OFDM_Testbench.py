@@ -3,12 +3,9 @@
 # Date: November 13th, 2026
 # Description: This file will run tests to verify all functions from OFDM.py
 # are working correctly.
-from OFDM import *
+import OFDM
 import numpy as np
 import matplotlib.pyplot as plt
-
-test_count = 0
-pass_count = 0
 
 ################################################################################
 ## get_subcarrier_indices()
@@ -29,11 +26,11 @@ B = 10 # sampling frequency [MHz]
 
 ## Test Group 0: Qualitative Plotting
 # Just plotting the output of the OFDM symbols
-OFDM_Symbol, sequence1 = get_OFDM_symbol(K, CP, M, sps=1, pilot_spacing=pilot_spacing, return_sequence=True)
-OFDM_Symbol4, sequence4 = get_OFDM_symbol(K, CP, M, sps=sps, return_sequence=True, pilot_spacing=pilot_spacing)
+OFDM_Symbol, sequence1 = OFDM.get_OFDM_symbol(K, CP, M, sps=1, pilot_spacing=pilot_spacing, return_sequence=True)
+OFDM_Symbol4, sequence4 = OFDM.get_OFDM_symbol(K, CP, M, sps=sps, pilot_spacing=pilot_spacing, return_sequence=True)
 
 time1 = np.linspace(0, (len(OFDM_Symbol)/(B * 1)), len(OFDM_Symbol))
-time4 = np.linspace(0, (len(OFDM_Symbol)/(B * sps)), len(OFDM_Symbol4))
+time4 = np.linspace(0, (len(OFDM_Symbol4)/(B * sps)), len(OFDM_Symbol4))
 
 plt.figure()
 plt.title("Complex BB OFDM symbol")
@@ -48,41 +45,39 @@ plt.legend()
 # Now let's test and see if the symbols can be reconstructed from IFT
 # Both symbols should give us what we expect
 # Working with symbol 4 will be a good exercise in sps
-# FFT to retrieve sequences...
-retrieved_sequence1 = np.sqrt(K) * np.fft.fft(OFDM_Symbol[math.floor(CP * K):]) # discarding CP
-retrieved_sequence4 = np.sqrt(K*sps) * np.fft.fft(OFDM_Symbol4[math.floor(CP*K*sps):])
+def retrieve_sequence(x_n, K, CP, sps, n_active):
+	"""Undo get_OFDM_symbol: drop CP, FFT, undo scaling, keep the K logical bins."""
+	N = K * sps
+	L = int(round(N * CP))
+	X = np.fft.fft(x_n[L:]) / np.sqrt(N)   # undo unitary IFFT
+	X = X / np.sqrt(N / n_active)          # undo unit-power normalization
+	return np.concatenate((X[:K // 2], X[N - K // 2:]))
 
-test_count+= 1
-if np.allclose(retrieved_sequence1, sequence1,rtol=0):
-	pass_count += 1
-	print("Retrieved sequence for sps 1 matches generated sequence")
-else:
-	print("Retrieved sequence for sps 1 does not match generated sequence")
-	print("Comparing sequences...")
-	for i in range(10):
-		print(f"Retrieved: {retrieved_sequence1[i]:.4g} Generated: {sequence1[i]:.4g}")
+idx_data, idx_pilots, _ = OFDM.get_subcarrier_indices(K, pilot_spacing)
+n_active = len(idx_data) + len(idx_pilots)
 
-	np.testing.assert_allclose(retrieved_sequence1, sequence1, rtol=0, atol=1e-8)
-test_count+= 1
-if np.allclose(retrieved_sequence4, sequence4,rtol=0):
-	pass_count += 1
-	print("Retrieved sequence for sps 1 matches generated sequence")
-else:
-	print("Retrieved sequence for sps 1 does not match generated sequence")
-	print("Comparing sequences...")
-	for i in range(10):
-		print(f"Retrieved: {retrieved_sequence4[i]:.4g} Generated: {sequence4[i]:.4g}")
+retrieved_sequence1 = retrieve_sequence(OFDM_Symbol, K, CP, 1, n_active)
+retrieved_sequence4 = retrieve_sequence(OFDM_Symbol4, K, CP, sps, n_active)
 
-	np.testing.assert_allclose(retrieved_sequence4, sequence4, rtol=0, atol=1e-8)
+for s, retrieved, generated in [(1, retrieved_sequence1, sequence1),
+								(sps, retrieved_sequence4, sequence4)]:
+	if np.allclose(retrieved, generated, rtol=0):
+		print(f"Retrieved sequence for sps {s} matches generated sequence")
+	else:
+		print(f"Retrieved sequence for sps {s} does not match generated sequence")
+		print("Comparing sequences...")
+		for i in range(10):
+			print(f"Retrieved: {retrieved[i]:.4g} Generated: {generated[i]:.4g}")
+
+		np.testing.assert_allclose(retrieved, generated, rtol=0, atol=1e-8)
 
 # Now let's qualitativley plot them
-frequencies = np.linspace(0, B / 1, len(retrieved_sequence1))
-frequencies4 = np.linspace(0, B / sps, len(retrieved_sequence4))
+frequencies = np.linspace(0, B, K)
 
 plt.figure()
 plt.title("Retrieved Symbols")
 plt.plot(frequencies, retrieved_sequence1, label = 'sps = 1')
-plt.plot(frequencies4, retrieved_sequence4, label='sps = 4')
+plt.plot(frequencies, retrieved_sequence4, label=f'sps = {sps}')
 plt.xlabel('MHz')
 plt.ylabel('s[k]')
 plt.grid(True)
@@ -94,22 +89,25 @@ plt.legend()
 ################################################################################
 ## Test Group 0: Qualatative Plotting
 # Just seeing if things look good
-OFDM_Frame = get_OFDM_frame(10, K, CP, M)
+OFDM_Frame = OFDM.get_OFDM_frame(10, K, CP, M)
 time = np.linspace(0, len(OFDM_Frame) / B, len(OFDM_Frame))
 
 plt.figure()
 plt.title("Complex BB OFDM Frame")
-plt.plot(time, OFDM_Frame)
+plt.plot(time, OFDM_Frame.real)
 plt.xlabel("t (us)")
 plt.ylabel("x[n]")
 plt.grid(True)
 # plt.legend()
 
+# Lets also plot the Frequency response
+OFDM_Frame = OFDM.get_OFDM_frame(10, K, CP, M, sps=4, num_nulls_dc=0, num_nulls_lower=0, num_nulls_upper=0)
+OFDM_Frame_FFT = np.fft.fftshift(np.fft.fft(np.pad(OFDM_Frame, len(OFDM_Frame) // 10)))
+plt.figure()
+plt.title("Frequency Response of OFDM Symbol")
+plt.plot(np.abs(OFDM_Frame_FFT))
+plt.xlabel("k")
+plt.ylabel("X[k]")
+plt.grid(True)
 
-
-
-
-
-
-print(f"Results: {pass_count}/{test_count} ({pass_count/test_count} %) tests passed")
 plt.show()
