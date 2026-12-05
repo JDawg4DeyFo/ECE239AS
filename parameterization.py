@@ -233,11 +233,13 @@ def chaudhari_parameterization(frame):
 	rho_hat =  np.round(Nu_hat / K_hat).astype(int)
 
 
-	# which feeds into fine estimation
+	# 5.5) Chaudhari uses rho_hat to get a finer estimation of N_u and N_cp
+	Nu_hathat = rho_hat * K_hat
+	Ncp_hathat = Ns_hat - Nu_hathat
 
-
-
-
-
-	params = 0
+	params = {"Nu": Nu_hathat,
+	          "Ns": Ns_hat,
+			  "Ncp": Ncp_hathat,
+			  "K": K_hat,
+			  "sps": rho_hat}
 	return params
