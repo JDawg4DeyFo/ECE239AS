@@ -1,4 +1,4 @@
-# File: parameterization.py
+# File: modulation_classification.py
 # Author: Jacob Dennon
 # Date: December 4th, 2026
 # Description: This file defines all the proposed methods for blind OFDM symbol
