@@ -133,8 +133,8 @@ for N_c, K_c, CP_c, M_c, sps_c in param_cases:
 	compare_values(truth_c, params_c,
 				   title=f"Test 1: K={K_c}, CP={CP_c}, sps={sps_c}, snr=10 dB")
 
-### test 2: parameterization sweep (multi-tap channel)
-print(f"\nStarting Test 2: Parameterization sweep over multi-tap channel\n")
+### test 2: parameterization sweep (noisy multi-tap channel)
+print(f"\nStarting Test 2: Parameterization sweep over noisy multi-tap channel\n")
 # (N, K, CP, M, sps)
 param_cases = [
 	(100, 100, 1/4,  16, 4),	# K not a power of 2: K_hat rounds to 128
@@ -147,7 +147,7 @@ for N_c, K_c, CP_c, M_c, sps_c in param_cases:
 	frame_c, info_c = OFDM.get_OFDM_frame(N_c, K_c, CP_c, M_c, sps=sps_c,
 										  return_info=True, simple=True)
 
-	frame_c = channel.multipath_channel(frame_c)
+	frame_c = channel.full_channel(frame_c, info_c["fft_len"], snr_db=10, taps = 5, maxdelay=info_c["cp_len"]//4)
 	
 	params_c = parameterization.chaudhari_parameterization(frame_c)
 	truth_c = {
@@ -156,5 +156,7 @@ for N_c, K_c, CP_c, M_c, sps_c in param_cases:
 	}
 	compare_values(truth_c, params_c,
 				   title=f"Test 2: K={K_c}, CP={CP_c}, sps={sps_c}")
+
+## 
 
 ################################################################################

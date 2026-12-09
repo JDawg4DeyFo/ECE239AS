@@ -129,15 +129,3 @@ def full_channel(x, Nu, taps=4, maxdelay=8, phase_offset=0, eps=0, snr_db=None,
 	if return_taps:
 		return y, h
 	return y
-
-
-
-#################
-#TO DO:
-
-# Add default value for var in AWGN channel
-# Figure out how to incorporate sampling frequency and carrier frequency correctly
-# think about distribution of mutlipath gain
-#	assume each h_p has same gain and uniform varying phase?
-#	assume narrowband?
-#	assume h_p follows a more nuanced model?
