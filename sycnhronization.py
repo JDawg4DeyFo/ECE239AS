@@ -96,7 +96,7 @@ def chaudhari_timing_function(Psi, Phi, Ncp, gamma_th):
 	return G
 
 
-def chaudhari_sto(frame, N, Ns, M, *, gamma_th=None, return_G=False):
+def chaudhari_sto(frame, Nu, Ns, M, *, gamma_th=None, return_G=False):
 	"""
 	Joint STO and channel length estimate, Eq. (29).
 
@@ -126,8 +126,8 @@ def chaudhari_sto(frame, N, Ns, M, *, gamma_th=None, return_G=False):
 		Number of ISI-affected CP samples (channel length estimate). Weak late
 		taps may not be detected, so L_hat can be shorter than the true length.
 	"""
-	Ncp = Ns - N
-	Psi, Phi = cp_statistics(frame, N, Ns, M)
+	Ncp = Ns - Nu
+	Psi, Phi = cp_statistics(frame, Nu, Ns, M)
 	if gamma_th is None:
 		gamma_th = estimate_gamma_th(Psi, Phi, Ncp)
 

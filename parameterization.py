@@ -158,24 +158,29 @@ def chuadhari_symbol_and_cp_guess(frame, Nu, num_peaks = 3):
 		k_min = np.round(alpha_min * K).astype(int)
 		k_max = np.round(alpha_max * K).astype(int)
 
-		# Find best peak
-		k_guess = np.argmax(np.abs(Cy[k_min:k_max]))
-		# alpha_guess = k_guess / K
-		# Tsi_hat = 1 / alpha_guess
-		Tsi_hat = K / k_guess
-		
+		# Find best peak (k_max inclusive, so the CP -> 0 edge is searched too)
+		k_guess = np.argmax(np.abs(Cy[k_min:k_max + 1])) + k_min
+		# The i-th harmonic sits at alpha_i = i / Ts, so Ts = i / alpha_i
+		alpha_guess = k_guess / K
+		Tsi_hat = i / alpha_guess
+
 		return Tsi_hat
+
+	# Cyclic autocorrelation over alpha at tau = Nu: the CP makes peaks at
+	# alpha = i / Ts
+	Cy = cyclic_autocorrelation_alpha(frame, int(Nu))
 
 	# Make period guess over number of peaks
 	# for num peaks = 3, we want [1, 2, 3] not [0, 1, 2]
-	i = np.arange(num_peaks + 1)
+	i = np.arange(1, num_peaks + 1)
 	Tsi_hat = np.zeros(num_peaks)
 	Tu = Nu # assuming Fs = 1
 	for idx in i:
-		Tsi_hat[idx - 1] = i_th_symbol_period(frame, Tu, idx)
+		Tsi_hat[idx - 1] = i_th_symbol_period(Cy, Tu, idx)
 
-	Ts_hat = np.sum(Tsi_hat) / np.sum(i)
-	Ns_hat = Ts_hat # assuming Fs = 1
+	# Each harmonic gives its own estimate of Ts: average them
+	Ts_hat = np.mean(Tsi_hat)
+	Ns_hat = int(np.round(Ts_hat)) # assuming Fs = 1, Ns is a whole number of samples
 	Ncp_hat = Ns_hat - Nu
 
 	return Ns_hat, Ncp_hat
@@ -217,14 +222,14 @@ def chaudhari_parameterization(frame):
 	# can do this from FFT (right approach?)
 	# Find the k which gives us a signal containing 99% of the spectral power
 	FRAME = np.fft.fft(frame)
-	FRAME = FRAME[0: len(FRAME) / 2] # only consider positive frequencies
+	FRAME = FRAME[0: len(FRAME) // 2] # only consider positive frequencies
 	power99 = np.sum(np.square(np.abs(FRAME))) * .99
 	# use culmative sum to find 99 power mark
 	powercumsum = np.cumsum(np.square(np.abs(FRAME)))
 	k99 = np.argmax(powercumsum > power99)
 
 	# convert k 99 to bandwidth guess
-	BW_hat = k99 * 2 / len(FRAME)
+	BW_hat = k99 / len(FRAME) # FRAME is already the positive half
 
 	# estimate number of subcarriers, K_hat
 	K_hat = 2**(np.round(np.log2(BW_hat * Tu_hat)).astype(int))
