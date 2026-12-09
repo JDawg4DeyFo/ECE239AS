@@ -4,183 +4,167 @@
 # Description: This file defines all the proposed methods for blind OFDM symbol
 # synchronization. --> correction of CFO and timing offsets
 import numpy as np
-import modulation_classification
 
-# I don't even think we need this function
-# def _chaudhari_ym(frame, Ns, M):
-# 	"""
-# 	Return the value of y[n] averaged over M OFDM symbols
-
-# 	Parameters
-# 	----------
-# 	frame
-# 		OFDM frame
-
-# 	Ns
-# 		Symbol length
-
-# 	M 
-# 		Number of OFDM symbols to average over
-
-# 	Returns
-# 	-------
-# 	ym
-# 		array of size Ns
-	
-# 	"""
-
-# 	# probably a better way to do this
-# 	ym = np.zeros(Ns, dtype = complex)
-
-# 	for i in range(Ns):
-# 		ym[i] = frame[i:i + (Ns * M):Ns]
-
-# 	return ym
-
-def _chaudhari_psi(frame, N, Ns, M):
+################################################################################
+def cp_statistics(frame, N, Ns, M):
 	"""
-	Defines psi averaged over M OFDM symbols for use in calculted Equation (27) 
-	in Chaudhari (2022).
+	Lag-N CP statistics averaged over M OFDM symbols.
 
 	Parameters
 	----------
 	frame
-		OFDM frame
+		Received samples (arbitrary start). Needs at least M*Ns + N samples.
 
 	N
-		Useful symbol length
-	
+		Useful symbol length (FFT size)
+
 	Ns
-		symbol lenth
+		Symbol length (N + Ncp)
 
 	M
 		Number of OFDM symbols to average over
 
-	theta
-		timing offset
-
-	L
-		channel length
-
 	Returns
 	-------
-	psi[n]
-		psi, yo. average of all psi_m
-	"""
+	Psi
+		(Ns,) complex. Psi[n] = (1/M) sum_m y_m[n] y*_m[n + N]
 
+	Phi
+		(Ns,) real. Phi[n] = (1/M) sum_m (|y_m[n]|^2 + |y_m[n + N]|^2) / 2
+	"""
+	if len(frame) < M * Ns + N:
+		raise ValueError(f"Need at least M*Ns + N = {M * Ns + N} samples, "
+						 f"got {len(frame)}")
 	a = frame[:M * Ns]
-	b = frame[Ns: (M + 1)*Ns]
+	b = frame[N:N + M * Ns]          # the sample N positions later (lag N, not Ns)
 
 	psi = (a * np.conj(b)).reshape(M, Ns)
+	phi = (0.5 * (np.abs(a) ** 2 + np.abs(b) ** 2)).reshape(M, Ns)
+	return psi.mean(axis=0), phi.mean(axis=0)
 
-	return np.mean(psi, axis=0)
 
-def chaudhari_cfo(frame, info, M, theta, L):
+def _circular_window_sum(x, length):
+	"""S[r] = sum_{k=0}^{length-1} x[(r + k) % len(x)], for every r at once."""
+	if length <= 0:
+		return np.zeros(len(x), dtype=x.dtype)
+	xx = np.concatenate((x, x[:length - 1]))
+	c = np.concatenate(([0], np.cumsum(xx)))
+	return c[length:length + len(x)] - c[:len(x)]
+
+
+################################################################################
+def estimate_gamma_th(Psi, Phi, Ncp):
 	"""
-	Returns an estimate of carrier frequency offset as defined by Chaudhari
-	(2022)
-
-	Parameters
-	----------
-	frame
-		OFDM frame
-
-	info
-		dictionary of known frame info
-	
-	M
-		Number of OFDM symbols to average over
-
-	Returns
-	-------
-	epsilon_hat
-		CFO Guess
+	Signal fraction of the received power
 	"""
+	S_psi = np.abs(_circular_window_sum(Psi, Ncp))
+	S_phi = _circular_window_sum(Phi, Ncp)
+	r = np.argmax(S_psi)                       # rough CP position
+	return float(np.clip(S_psi[r] / S_phi[r], 0.0, 1.0))
 
-	Ncp = info["cp_len"]
-	psi = _chaudhari_psi(frame, info, M, L)[theta:theta + L +Ncp] # only need this range for cfo
-	epsilon_hat = (1 / (Ncp + L)) * np.sum(np.angle(psi))
 
-
-	epsilon_hat = 0
-	return epsilon_hat
-
-def chaudhari_timing_function(frame, Ns, Ncp, M):
+################################################################################
+def chaudhari_timing_function(Psi, Phi, Ncp, gamma_th):
 	"""
 	Returns equation (28) from Chaudhari (2022) over r1 and r2
 
 	Parameters
 	----------
-	frame
-		OFDM frame
-	
-	Ns
-		symbol length
-
-	Ncp
-		cyclic prefix length
-
-	M
-		Number of OFDM symbols to average over
-
-	Returns
-	-------
-	G
-		2D timing function over r1 and r2
-
-	"""
-
-	# Get psi and phi
-	psi = _chaudhari_psi(frame, Ns - Ncp, Ns, M)
-	phi = np.real(psi)
-
-	# energy term
-	sigma_y2 = np.mean(np.abs(frame)**2) #sig var
-	sigma_w2 = modulation_classification._wang_noise_var_cp(frame, Ns- Ncp, Ncp) # noise var
-	sigma_t2 = sigma_y2 - sigma_w2 # signal var without noise
-	gamma_TH = sigma_t2 / sigma_y2
-
-	G = np.zeros((Ns, Ncp))
-
-	for r1 in range(Ns):
-		for r2 in range(Ncp):
-			G[r1][r2] = np.abs(np.sum(psi[r1+r2:r1+Ncp-1])) - gamma_TH * np.sum(phi[r1+r2:r1+Ncp-1])
-
-	return G
-
-def chaudhari_sto(frame, Ns, Ncp, M):
-	"""
-	Returns an estimate of symbol timing offset
-
-	Parameters
-	----------
-	frame
-		OFDM frame
-
-	Ns
-		Symbol length
+	Psi, Phi
+		Output of cp_statistics
 
 	Ncp
 		Cyclic prefix length
 
+	gamma_th
+		Signal fraction sigma_t^2 / sigma_y^2
+
+	Returns
+	-------
+	G
+		(Ns, Ncp) array
+	"""
+	Ns = len(Psi)
+	g = gamma_th ** 2
+	G = np.empty((Ns, Ncp))
+	for r2 in range(Ncp):
+		length = Ncp - r2
+		# window for r1 starts at r1 + r2: shift the window sums by r2
+		S_psi = np.roll(_circular_window_sum(Psi, length), -r2)
+		S_phi = np.roll(_circular_window_sum(Phi, length), -r2)
+		G[:, r2] = np.abs(S_psi) - g * S_phi
+	return G
+
+
+def chaudhari_sto(frame, N, Ns, M, *, gamma_th=None, return_G=False):
+	"""
+	Joint STO and channel length estimate, Eq. (29).
+
+	Parameters
+	----------
+	frame
+		Received samples (arbitrary start)
+
+	N, Ns
+		Useful and full symbol lengths (Ncp = Ns - N)
+
 	M
 		Number of OFDM symbols to average over
+
+	gamma_th
+		Signal fraction sigma_t^2 / sigma_y^2. None = estimate from the CP.
+
+	return_G
+		Also return the (Ns, Ncp) timing function
 
 	Returns
 	-------
 	theta_hat
-		Guess for sample timing offset (STO)
+		CP start of the first symbol, 0 <= theta_hat < Ns
 
 	L_hat
-		Guess for channel length
-
-
+		Number of ISI-affected CP samples (channel length estimate). Weak late
+		taps may not be detected, so L_hat can be shorter than the true length.
 	"""
+	Ncp = Ns - N
+	Psi, Phi = cp_statistics(frame, N, Ns, M)
+	if gamma_th is None:
+		gamma_th = estimate_gamma_th(Psi, Phi, Ncp)
 
-	# get the timing function
-	G = chaudhari_timing_function(frame, Ns, Ncp, M)
+	G = chaudhari_timing_function(Psi, Phi, Ncp, gamma_th)
+	theta_hat, L_hat = np.unravel_index(np.argmax(G), G.shape)
 
-	# get the idxs
-	flatdx = np.argmax(G)
-	theta, L = np.unravel_index(flatdx, G.shape)
-	return theta, L
+	if return_G:
+		return int(theta_hat), int(L_hat), G
+	return int(theta_hat), int(L_hat)
+
+
+################################################################################
+def chaudhari_cfo(frame, N, Ns, M, theta, L):
+	"""
+	CFO estimate, Eq. (27): -angle(Psi[n]) / (2 pi) over the CP window.
+
+	The per-sample estimates are combined by taking the angle of the summed
+	Psi (all Psi[n] in the CP share the phase -2*pi*eps), which avoids phase
+	wrapping that averaging angles directly would suffer near eps = +-0.5.
+
+	Parameters
+	----------
+	frame
+		Received samples (same frame used for chaudhari_sto)
+
+	N, Ns, M
+		As in chaudhari_sto
+
+	theta, L
+		Output of chaudhari_sto
+
+	Returns
+	-------
+	eps_hat
+		CFO in units of the subcarrier spacing, in [-0.5, 0.5)
+	"""
+	Ncp = Ns - N
+	Psi, _ = cp_statistics(frame, N, Ns, M)
+	idx = (theta + np.arange(Ncp + L)) % Ns
+	return float(-np.angle(np.sum(Psi[idx])) / (2 * np.pi))

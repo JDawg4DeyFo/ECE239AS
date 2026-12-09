@@ -313,7 +313,8 @@ def get_OFDM_frame(N, K, CP, M,
 				   pilot_seed=0,
 				   normalize=True,
 				   rng=None,
-				   return_info=False):
+				   return_info=False,
+				   simple=False):
 	"""
 	Return the complex baseband time-domain samples of one OFDM frame
 	(N back-to-back OFDM symbols, each with its own CP).
@@ -336,6 +337,9 @@ def get_OFDM_frame(N, K, CP, M,
 		K, sps, fft_len, cp_len, symbol_len, M, kind, constellation,
 		sequences (N x K frequency-domain symbols, FFT order),
 		idx_data, idx_pilots, idx_nulls
+	
+	simple
+		Create a basic OFDM frame without any nulls or pilots
 
 	Returns
 	-------
@@ -348,6 +352,15 @@ def get_OFDM_frame(N, K, CP, M,
 	rng = _get_rng(rng)
 	symbols = []
 	sequences = []
+
+	# Set parameters for simple frame
+	if simple:
+		pilot_mode = 'random' # same as data symbols
+		num_nulls_dc = 0
+		num_nulls_lower = 0
+		num_nulls_upper = 0
+		
+
 
 	for _ in range(N):
 		x, seq = get_OFDM_symbol(

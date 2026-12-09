@@ -297,9 +297,15 @@ def gupta_calibrate(K, CP, n_sym, *,
 
 	Parameters
 	----------
-	K, CP, n_sym
-		Subcarriers, CP ratio and OFDM symbols per frame (as OFDM.get_OFDM_frame)
+	K
+		Number of subcarriers
 
+	CP 
+		CP ratio
+
+	n_sym
+		OFDM symbols per frame
+		
 	snr_db
 		SNR for the calibration frames (noise variance 10^(-snr/10) with the
 		default unit-power frames)
