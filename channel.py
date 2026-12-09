@@ -4,8 +4,6 @@
 # Description: This file will define channel functions. Given a complex BB input
 # signal, these functions will output the complex BB RX signal.
 import numpy as np
-import math
-import random
 ################################################################################
 def AWGN_channel(x, snr_db):
 	"""
@@ -35,11 +33,10 @@ def AWGN_channel(x, snr_db):
 	y = x + noise
 	return y
 
-def multipath_channel(x, taps, maxdelay, fc,
-    *,
-	return_delays=False):
+def multipath_channel(x, taps=4, maxdelay=8, rng=None, return_taps=False):
 	"""
-	Add a wideband multipath component to the input signal
+	Add a wideband multipath component to the input signal. First signal is LOS.
+	Paths decay exponentially.
 
 	Parameters
 	----------
@@ -48,88 +45,90 @@ def multipath_channel(x, taps, maxdelay, fc,
 
 	taps
 		Number of paths
-	
-	maxdelay
-		Maximum delay a tap can have. This is in samples [n]
-	
-	fc
-		Carrier frequency in samples per second
 
-	return_delays
-		Whether or not to return delays. Default = False
-	
+	maxdelay
+		Maximum delay a path can have, in samples. Keep it below the CP length
+
+	rng
+		numpy Generator or seed, for repeatable channels
+
+	return_taps
+		Whether or not to return the impulse response h. Default = False
+
 	Returns
 	-------
 	y
-		Multipath signal
-	
-	delays
-		Delays of each tap. This is in samples
-	"""
-	# For tap = 1, just return x
-	if taps == 1:
-		if return_delays:
-			return x, 0
-		return x
-	# Otherwise, we have to append some multipath components
-	
-	y = np.zeros(len(x) + maxdelay, dtype='complex')
-	delays = np.zeros(len(x))
-	# Add multipath components
-	for i in range(taps - 1):
-		delay = math.floor(maxdelay * random.random())
-		delays[i] = delay
-		a_i = random.random()
-		y[delay:-maxdelay + delay] = y[delay:-maxdelay + delay] + (a_i * np.exp(-2j * np.pi * fc * delay) * x)
+		Multipath signal, same length as x
 
-	if return_delays:
-		return y, delays
+	h
+		Channel impulse response (h[d_p] = h_p)
+	"""
+	rng = np.random.default_rng(rng)
+
+	# Delays: first path at 0, the rest distinct in 1..maxdelay
+	delays = np.sort(np.append(0, rng.choice(np.arange(1, maxdelay + 1), taps - 1, replace=False)))
+
+	# Exponentially decaying average power, normalized to 1
+	power = np.exp(-delays / (maxdelay / 3))
+	power = power / np.sum(power)
+
+	# Complex Gaussian gains
+	gains = np.sqrt(power / 2) * (rng.standard_normal(taps) + 1j * rng.standard_normal(taps))
+
+	h = np.zeros(delays[-1] + 1, dtype=complex)
+	h[delays] = gains
+	y = np.convolve(x, h)[:len(x)]
+
+	if return_taps:
+		return y, h
 	return y
 
-def full_channel(x, taps, maxdelay, fc, phase_offset, CFO):
+def full_channel(x, Nu, taps=4, maxdelay=8, phase_offset=0, eps=0, snr_db=None,
+	return_taps=False):
 	"""
-	A channel with all major impairments
-	
+	Multipath, phase offset, CFO, then optional AWGN
+
 	Parameters
 	----------
 	x
 		Input signal
 
-	taps
-		Number of taps in the channel
+	Nu
+		Useful symbol length (FFT length) in samples, used to scale eps
 
-	maxdelay
-		Maximum delay a tap can have. This is in samples [n]
-		
-	fc
-		Carrier frequency in samples per second
+	taps, maxdelay
+		Passed to multipath_channel
 
 	phase_offset
-		phase offset between RX and TX
-		
-	CFO
-		Carrier frequency offset. Includes doppler effect
+		Phase offset between RX and TX, in radians
 
-	return_delays
-		Whether or not to return delays. Default = False
-	
+	eps
+		CFO in units of the subcarrier spacing (same units chaudhari_cfo
+		returns). Includes doppler
+
+	snr_db
+		SNR in dB. Default None: no noise
+
+	return_taps
+		Whether or not to return the channel impulse response h
+
 	Returns
 	-------
 	y
 		RX Signal
+
+	h
+		Channel impulse response
 	"""
-	fs = fc
-
-	y = multipath_channel(x, taps, maxdelay, fc)
+	y, h = multipath_channel(x, taps, maxdelay, return_taps=True)
 	n = np.arange(len(y))
-	y = np.exp(1j * phase_offset) * np.exp(2j * np.pi * CFO * fs * n) * y
-	y = AWGN_channel(y, 1e-7)
+	y = np.exp(1j * phase_offset) * np.exp(2j * np.pi * eps * n / Nu) * y
+	if snr_db is not None:
+		y = AWGN_channel(y, snr_db)
 
+	if return_taps:
+		return y, h
 	return y
-
-
-
-
 
 
 

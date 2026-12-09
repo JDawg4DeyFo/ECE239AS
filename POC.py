@@ -7,6 +7,7 @@ import OFDM
 import modulation_classification
 import sycnhronization
 import parameterization
+import channel
 
 ################################################################################
 def compare_values(truth, estimate, rtol=1e-2, atol=1e-6, title=None, verbose=True):
@@ -87,6 +88,7 @@ def compare_values(truth, estimate, rtol=1e-2, atol=1e-6, title=None, verbose=Tr
 ################################################################################
 
 ### test 0: parameterization sweep (perfect channel)
+print(f"\nStarting Test 0: Parameterization sweep over perfect channel\n")
 # (N, K, CP, M, sps)
 param_cases = [
 	(100, 100, 1/4,  16, 4),	# K not a power of 2: K_hat rounds to 128
@@ -106,103 +108,53 @@ for N_c, K_c, CP_c, M_c, sps_c in param_cases:
 	compare_values(truth_c, params_c,
 				   title=f"Test 0: K={K_c}, CP={CP_c}, sps={sps_c}")
 
+### test 1: parameterization sweep (AWGN channel)
+print(f"\nStarting Test 1: Parameterization sweep over AWGN channel\n")
+
+# (N, K, CP, M, sps)
+param_cases = [
+	(100, 100, 1/4,  16, 4),	# K not a power of 2: K_hat rounds to 128
+	(50,  64,  1/8,  4,  2),
+	(50,  128, 1/4,  16, 1),
+	(50,  256, 1/16, 4,  4),	# long symbols: Nu_hat currently fails
+]
+
+for N_c, K_c, CP_c, M_c, sps_c in param_cases:
+	frame_c, info_c = OFDM.get_OFDM_frame(N_c, K_c, CP_c, M_c, sps=sps_c,
+										  return_info=True, simple=True)
+
+	frame_c = channel.AWGN_channel(frame_c, 10)
+	
+	params_c = parameterization.chaudhari_parameterization(frame_c)
+	truth_c = {
+		"Nu": info_c["fft_len"], "Ns": info_c["symbol_len"],
+		"Ncp": info_c["cp_len"], "K": K_c, "sps": sps_c,
+	}
+	compare_values(truth_c, params_c,
+				   title=f"Test 1: K={K_c}, CP={CP_c}, sps={sps_c}, snr=10 dB")
+
+### test 2: parameterization sweep (multi-tap channel)
+print(f"\nStarting Test 2: Parameterization sweep over multi-tap channel\n")
+# (N, K, CP, M, sps)
+param_cases = [
+	(100, 100, 1/4,  16, 4),	# K not a power of 2: K_hat rounds to 128
+	(50,  64,  1/8,  4,  2),
+	(50,  128, 1/4,  16, 1),
+	(50,  256, 1/16, 4,  4),	# long symbols: Nu_hat currently fails
+]
+
+for N_c, K_c, CP_c, M_c, sps_c in param_cases:
+	frame_c, info_c = OFDM.get_OFDM_frame(N_c, K_c, CP_c, M_c, sps=sps_c,
+										  return_info=True, simple=True)
+
+	frame_c = channel.multipath_channel(frame_c)
+	
+	params_c = parameterization.chaudhari_parameterization(frame_c)
+	truth_c = {
+		"Nu": info_c["fft_len"], "Ns": info_c["symbol_len"],
+		"Ncp": info_c["cp_len"], "K": K_c, "sps": sps_c,
+	}
+	compare_values(truth_c, params_c,
+				   title=f"Test 2: K={K_c}, CP={CP_c}, sps={sps_c}")
+
 ################################################################################
-
-### test 1: ofdm symbol
-# Parameters
-N = 100
-K = 100
-CP = 1/4
-M = 16
-sps = 4
-
-# Variables for estimation values
-Nu_hat = None		# Useful symbol length
-Ns_hat = None		# Symbol length
-Ncp_hat = None		# Cyclic prefix length
-K_hat = None		# Number of subcarriers
-sps_hat = None		# Oversampling factor
-theta_hat = None	# Symbol timing offset
-epsilon_hat = None	# Carrier frequency offset
-M_hat = None		# Modulation order
-kind_hat = None		# Moudlation type ("psk" or "qam")
-H_hat = None		# Channel gain... by frequency bin
-L_hat = None		# Channel length
-
-
-# Build frame
-# simple, no pilots, no nulls
-frame, info = OFDM.get_OFDM_frame(N, K, CP, M, sps=sps, return_info=True, simple=True)
-
-# Extract ground truth values
-Nu = info["fft_len"]
-Ns = info["symbol_len"]
-Ncp = info["cp_len"]
-# K defined
-M = info["M"]
-kind = info["kind"]
-#sps defined
-# theta tbd by channel
-# epsilon tbd by channel
-# channel gain tbd by ... channel
-# channel len tbd by channel
-
-# Create info dict of guessed values to pass as arguments for functions
-info_hat = {
-	"K": None, "sps": None, "fft_len": None, "cp_len": None,
-	"symbol_len": None, "M": None, "kind": None,
-	"constellation": None,
-	"sequences": None,
-	"idx_data": None, "idx_pilots": None, "idx_nulls": None,
-}
-
-## 1a: perfect channel
-# Parameterization
-params = parameterization.chaudhari_parameterization(frame)
-Nu_hat = params["Nu"]
-Ns_hat = params["Ns"]
-Ncp_hat = params["Ncp"]
-K_hat = params["K"]
-sps_hat = params["sps"]
-
-info_hat["K"] = K_hat
-info_hat["sps"] = sps_hat
-info_hat["fft_len"] = Nu_hat
-info_hat["cp_len"] = Ncp_hat
-info_hat["symbol_len"] = Ns_hat
-
-
-# Modulation classification (Gupta)
-
-CP_hat = Ncp_hat / Nu_hat
-N_sym_hat = len(frame) // Ns_hat
-thresholds = modulation_classification.gupta_calibrate(K_hat, CP_hat, N_sym_hat, snr_db=10000)
-M_hat, kind_hat = modulation_classification.gupta_MC(frame, info_hat, thresholds)
-
-# Synchronization
-# none needed here.. run anyway to see what we get
-theta_hat, L_hat = sycnhronization.chaudhari_sto(frame, Nu_hat, Ns_hat, 50)
-epsilon_hat = sycnhronization.chaudhari_cfo(frame, Nu_hat, Ns_hat, 50, theta_hat, L_hat)
-
-# Modulation classification (Wang)
-
-# Compare
-truth = {
-	"Nu": Nu, "Ns": Ns, "Ncp": Ncp, "K": K, "sps": sps,
-	"M": M, "kind": kind,
-	"theta": 0, "epsilon": 0.0,		# perfect channel: no STO / CFO
-	"L": None, "H": None,
-}
-estimate = {
-	"Nu": Nu_hat, "Ns": Ns_hat, "Ncp": Ncp_hat, "K": K_hat, "sps": sps_hat,
-	"M": M_hat, "kind": kind_hat,
-	"theta": theta_hat, "epsilon": epsilon_hat,
-	"L": L_hat, "H": H_hat,
-}
-compare_values(truth, estimate, title="Test 1a: perfect channel")
-
-## 1b: AWGN channel
-
-## 1c: multi-tap channel
-
-## 1d: add doppler

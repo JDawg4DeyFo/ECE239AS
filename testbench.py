@@ -64,7 +64,7 @@ plt.grid(True)
 
 # test multipath component
 tau_d = math.floor(T / (Ts * 10))
-y = multipath_channel(x, 10, tau_d, 1e6)
+y = multipath_channel(x, 10, tau_d)
 Y = np.fft.fft(y) / fs
 Y = np.fft.fftshift(Y)
 frequencies = np.fft.fftshift(np.fft.fftfreq(len(y), d=1/fs))
@@ -78,14 +78,14 @@ plt.grid(True)
 
 # test wideband
 tau_d = math.floor(10*T / (Ts))
-y = multipath_channel(x, 10, tau_d, 1e6)
+y = multipath_channel(x, 10, tau_d)
 Y = np.fft.fft(y) / fs
 Y = np.fft.fftshift(Y)
 frequencies = np.fft.fftshift(np.fft.fftfreq(len(y), d=1/fs))
 plt.plot(frequencies*1e-3, np.abs(Y), label =f'10T max delay')
 
 tau_d = math.floor(T / (Ts))
-y = multipath_channel(x, 10, tau_d, 1e6)
+y = multipath_channel(x, 10, tau_d)
 Y = np.fft.fft(y) / fs
 Y = np.fft.fftshift(Y)
 frequencies = np.fft.fftshift(np.fft.fftfreq(len(y), d=1/fs))
