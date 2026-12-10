@@ -222,182 +222,266 @@ def wang_MC(frame, info, N,
 ################################################################################
 ## Gupta (2020)
 ################################################################################
-# Classes this implementation can tell apart MSK and OQSK
+# Static-threshold implementation following Gupta (2020)
+import json
+
 GUPTA_CLASSES = (("qam", 2), ("qam", 4), ("qam", 16))   # BPSK, QPSK, 16-QAM
 
 
 def _gupta_c42(X, noise):
-	"""
-	Normalized fourth-order cumulant with two conjugations
-	"""
-	p = np.mean(np.abs(X) ** 2, axis=1)
-	c = (np.mean(np.abs(X) ** 4, axis=1) - 2 * p ** 2
-		 - np.abs(np.mean(X ** 2, axis=1)) ** 2)
-	return np.mean(c / np.maximum(p - noise, 1e-12) ** 2)
+    """
+    Normalized fourth-order cumulant with two conjugations, averaged over the
+    rows (OFDM symbols) of X
+    """
+    p = np.mean(np.abs(X) ** 2, axis=1)
+    c = (np.mean(np.abs(X) ** 4, axis=1) - 2 * p ** 2
+         - np.abs(np.mean(X ** 2, axis=1)) ** 2)
+    return np.mean(c / np.maximum(p - noise, 1e-12) ** 2)
 
 
 def gupta_features(frame, symbol_len, *, sigma_2=0.0, n_sym=None, rng=None):
-	"""
-	Stage-1 and stage-2 features. No syncrhonization required.
+    """
+    Stage-1 and stage-2 features. No synchronization required.
 
-	Parameters
-	----------
-	frame
-		Received samples (any timing, frequency or phase offset)
+    Parameters
+    ----------
+    frame
+        Received samples (any timing, frequency or phase offset)
 
-	symbol_len
-		OFDM symbol length incl. CP (K in the paper; info["symbol_len"])
+    symbol_len
+        OFDM symbol length incl. CP (K in the paper; info["symbol_len"])
 
-	sigma_2
-		Time-domain noise variance C21,W. The paper measures it from the
-		receiver noise floor. 0 ignores noise (high-SNR approximation).
+    sigma_2
+        Time-domain noise variance C21,W, measured once from the receiver
+        noise floor (see gupta_noise_floor). 0 ignores noise.
 
-	n_sym
-		Number of OFDM symbols M to average over. Default: all whole blocks.
+    n_sym
+        Number of OFDM symbols M to average over. Default: all whole blocks.
 
-	rng
-		numpy Generator, integer seed, or None (for theta_u)
+    rng
+        numpy Generator, integer seed, or None (for theta_u)
 
-	Returns
-	-------
-	C42R, C42U
-		Stage-1 feature (DFT of r) and stage-2 feature (DFT of r^2)
-	"""
-	rng = OFDM._get_rng(rng)
-	K = symbol_len
-	n_avail = len(frame) // K
-	n_sym = n_avail if n_sym is None else n_sym
-	if n_sym < 1 or n_sym > n_avail:
-		raise ValueError(f"Frame holds {n_avail} blocks of {K}, asked for {n_sym}")
+    Returns
+    -------
+    C42R, C42U
+        Stage-1 feature (DFT of r) and stage-2 feature (DFT of r^2)
+    """
+    rng = OFDM._get_rng(rng)
+    K = symbol_len
+    n_avail = len(frame) // K
+    n_sym = n_avail if n_sym is None else n_sym
+    if n_sym < 1 or n_sym > n_avail:
+        raise ValueError(f"Frame holds {n_avail} blocks of {K}, asked for {n_sym}")
 
-	r = np.asarray(frame[:n_sym * K]).reshape(n_sym, K)
+    r = np.asarray(frame[:n_sym * K]).reshape(n_sym, K)
 
-	# Random circular shift
-	theta = rng.integers(-K // 2, K // 2, size=(n_sym, 1))
-	ramp = np.exp(-2j * np.pi * np.arange(K)[None, :] * theta / K)
+    # Random circular shift theta_u ~ U(-K/2, K/2) per symbol (as a phase ramp)
+    theta = rng.integers(-K // 2, K // 2, size=(n_sym, 1))
+    ramp = np.exp(-2j * np.pi * np.arange(K)[None, :] * theta / K)
 
-	R = np.fft.fft(r, axis=1) / np.sqrt(K) * ramp        # Eq. (5)
-	U = np.fft.fft(r ** 2, axis=1) / np.sqrt(K) * ramp   # Eq. (12)
+    R = np.fft.fft(r, axis=1) / np.sqrt(K) * ramp        # Eq. (5)
+    U = np.fft.fft(r ** 2, axis=1) / np.sqrt(K) * ramp   # Eq. (12)
 
-	# Noise power
-	Ps = np.maximum(np.mean(np.abs(r) ** 2, axis=1) - sigma_2, 0.0)
-	noise_U = 4 * Ps * sigma_2 + 2 * sigma_2 ** 2
+    # Noise power in each domain
+    Ps = np.maximum(np.mean(np.abs(r) ** 2, axis=1) - sigma_2, 0.0)
+    noise_U = 4 * Ps * sigma_2 + 2 * sigma_2 ** 2        # power of 2sw + w^2
 
-	return _gupta_c42(R, sigma_2), _gupta_c42(U, noise_U)
+    return _gupta_c42(R, sigma_2), _gupta_c42(U, noise_U)
+
+
+################################################################################
+def gupta_noise_floor(noise_samples):
+    """
+    One-time noise-floor calibration of C21,W (Gupta Sec. III): the average
+    power of samples captured with the transmitter off.
+
+    In simulation, pass AWGN generated at the test noise level, or use the
+    noise-only `lead`/`trail` samples from channel.full_channel.
+    """
+    return float(np.mean(np.abs(np.asarray(noise_samples)) ** 2))
+
+
+def _lrt_threshold(mu_a, mu_b, var, prior_ratio=1.0):
+    """
+    Eq. (B.4)-(B.5): equal-variance likelihood ratio threshold between class a
+    (below) and class b (above). prior_ratio = Psi = P(a) / P(b).
+    With equal priors this is the midpoint (mu_a + mu_b) / 2.
+    """
+    return var * np.log(prior_ratio) / (mu_b - mu_a) + 0.5 * (mu_a + mu_b)
 
 
 def gupta_calibrate(K, CP, n_sym, *,
-					snr_db=20.0,
-					channel=None,
-					n_trials=200,
-					rng=None,
-					**frame_kwargs):
-	"""
-	Thresholds for gupta_MC, from simulated features 
+                    snr_db=20.0,
+                    channel=None,
+                    n_trials=200,
+                    priors=None,
+                    rng=None,
+                    **frame_kwargs):
+    """
+    Compute the STATIC thresholds of Gupta App. B, once, offline.
 
-	Parameters
-	----------
-	K
-		Number of subcarriers
+    Parameters
+    ----------
+    K
+        Number of subcarriers
 
-	CP 
-		CP ratio
+    CP
+        CP ratio
 
-	n_sym
-		OFDM symbols per frame
-		
-	snr_db
-		SNR for the calibration frames (noise variance 10^(-snr/10) with the
-		default unit-power frames)
+    n_sym
+        OFDM symbols per frame (M). Use the same M as at classification time.
 
-	channel
-		Optional callable y = channel(x, rng) applied before the noise
-		(multipath, timing/frequency/phase offsets, ...). Calibrate under the
-		same conditions you test under.
+    snr_db
+        High SNR at which the thresholds are computed. Default 20 dB.
 
-	n_trials
-		Frames per class
+    channel
+        Optional callable y = channel(x, rng) applied before the noise
+        (multipath, timing/frequency/phase offsets, ...)
 
-	rng
-		numpy Generator, integer seed, or None
+    n_trials
+        Frames per class
 
-	**frame_kwargs
-		Passed to OFDM.get_OFDM_frame (sps, pilot_spacing, num_nulls_*, ...)
+    priors
+        Optional dict of prior ratios Psi for Eq. (B.4)-(B.5):
+        {'eta_2': P(BPSK/QPSK) / P(16-QAM), 'eta_4': P(QPSK) / P(BPSK)}.
+        Default: equal priors (all 1), giving midpoints.
 
-	Returns
-	-------
-	thresholds
-		dict with
-		eta_2 : stage 1, C42R >= eta_2 (or <, see 'qam16_above') -> 16-QAM
-		eta_4 : stage 2, BPSK / QPSK boundary on C42U
-		qam16_above, bpsk_above : which side of each threshold is which class
-		means : the class means {(kind, M): (mean C42R, mean C42U)}
-	"""
-	rng = OFDM._get_rng(rng)
-	sigma_2 = 10 ** (-snr_db / 10)
+    rng
+        numpy Generator, integer seed, or None. Use a different seed from the
+        test frames.
 
-	means = {}
-	for kind, M in GUPTA_CLASSES:
-		f = []
-		for _ in range(n_trials):
-			x, info = OFDM.get_OFDM_frame(n_sym, K, CP, M, kind=kind, rng=rng,
-										  return_info=True, **frame_kwargs)
-			y = channel(x, rng) if channel is not None else x
-			y = y + np.sqrt(sigma_2 / 2) * (rng.standard_normal(len(y))
-											+ 1j * rng.standard_normal(len(y)))
-			f.append(gupta_features(y, info["symbol_len"], sigma_2=sigma_2,
-									n_sym=n_sym, rng=rng))
-		means[(kind, M)] = tuple(np.mean(f, axis=0))
+    **frame_kwargs
+        Passed to OFDM.get_OFDM_frame (sps, pilot_spacing, num_nulls_*, ...)
 
-	bpsk, qpsk, qam16 = (means[c] for c in GUPTA_CLASSES)
-	psk_r = (bpsk[0] + qpsk[0]) / 2            # BPSK/QPSK share stage 1 (mu_2 ~ mu_3)
-	return {
-		"eta_2": (psk_r + qam16[0]) / 2,
-		"qam16_above": qam16[0] > psk_r,
-		"eta_4": (bpsk[1] + qpsk[1]) / 2,
-		"bpsk_above": bpsk[1] > qpsk[1],
-		"means": means,
-	}
+    Returns
+    -------
+    thresholds
+        dict with
+        eta_1, eta_3 : None (MSK / OQPSK not generated)
+        eta_2        : stage 1, C42R >= eta_2 -> 16-QAM (Eq. 23)
+        eta_4        : stage 2, C42U >= eta_4 -> BPSK   (Eq. 24)
+        sigma2_1, sigma2_2 : common (pooled) variance of each stage
+        means        : {'BPSK': (mu C42R, mu C42U), ...}
+        config       : the calibration settings, for the record
+    """
+    rng = OFDM._get_rng(rng)
+    priors = {} if priors is None else priors
+    sigma_2 = 10 ** (-snr_db / 10)
+    names = {2: "BPSK", 4: "QPSK", 16: "16-QAM"}
+
+    feats = {}
+    for kind, M in GUPTA_CLASSES:
+        f = []
+        for _ in range(n_trials):
+            x, info = OFDM.get_OFDM_frame(n_sym, K, CP, M, kind=kind, rng=rng,
+                                          return_info=True, **frame_kwargs)
+            y = channel(x, rng) if channel is not None else x
+            y = y + np.sqrt(sigma_2 / 2) * (rng.standard_normal(len(y))
+                                            + 1j * rng.standard_normal(len(y)))
+            f.append(gupta_features(y, info["symbol_len"], sigma_2=sigma_2,
+                                    n_sym=n_sym, rng=rng))
+        feats[names[M]] = np.array(f)
+
+    mu = {c: feats[c].mean(axis=0) for c in feats}
+
+    # Stage 1: BPSK and QPSK share one mean (mu_2 ~ mu_3 in App. B)
+    mu_psk = 0.5 * (mu["BPSK"][0] + mu["QPSK"][0])
+    var_1 = np.mean([feats[c][:, 0].var() for c in feats])        # common sigma^2
+    # Stage 2: BPSK vs QPSK only
+    var_2 = 0.5 * (feats["BPSK"][:, 1].var() + feats["QPSK"][:, 1].var())
+
+    # The paper's fixed ordering (Fig. 3): 16-QAM above BPSK/QPSK in stage 1,
+    # BPSK above QPSK in stage 2. Check it holds for this simulator.
+    if not mu["16-QAM"][0] > mu_psk:
+        raise RuntimeError("Stage 1 ordering differs from the paper "
+                           "(16-QAM not above BPSK/QPSK); Eq. (23) does not apply")
+    if not mu["BPSK"][1] > mu["QPSK"][1]:
+        raise RuntimeError("Stage 2 ordering differs from the paper "
+                           "(BPSK not above QPSK); Eq. (24) does not apply")
+
+    return {
+        "eta_1": None,
+        "eta_2": float(_lrt_threshold(mu_psk, mu["16-QAM"][0], var_1,
+                                      priors.get("eta_2", 1.0))),
+        "eta_3": None,
+        "eta_4": float(_lrt_threshold(mu["QPSK"][1], mu["BPSK"][1], var_2,
+                                      priors.get("eta_4", 1.0))),
+        "sigma2_1": float(var_1),
+        "sigma2_2": float(var_2),
+        "means": {c: tuple(float(v) for v in mu[c]) for c in mu},
+        "config": {"K": K, "CP": CP, "n_sym": n_sym, "snr_db": snr_db,
+                   "n_trials": n_trials, **{k: v for k, v in frame_kwargs.items()
+                                            if isinstance(v, (int, float, str))}},
+    }
 
 
+def save_thresholds(thresholds, path):
+    """Store the static thresholds so every run uses the same values."""
+    with open(path, "w") as f:
+        json.dump(thresholds, f, indent=2)
+
+
+def load_thresholds(path):
+    with open(path) as f:
+        return json.load(f)
+
+
+################################################################################
 def gupta_MC(frame, info, thresholds, *, sigma_2=0.0, n_sym=None, rng=None):
-	"""
-	Blind two-stage modulation classifier from Gupta. Stage 1 --> MSK, OQPSK,
-	16-QAM. Stage 2 --> BPSK, QPSK
+    """
+    Blind two-stage modulation classifier of Gupta et al., Eqs. (23)-(24),
+    with static thresholds from gupta_calibrate / load_thresholds.
 
-	Parameters
-	----------
-	frame
-		Received samples (timing, frequency and phase offsets allowed)
+    Stage 1 (Eq. 23), on C42R:
+        C42R <  eta_1          -> MSK          (skipped if eta_1 is None)
+        eta_1 <= C42R < eta_2  -> BPSK or QPSK -> stage 2
+        eta_2 <= C42R < eta_3  -> 16-QAM
+        C42R >= eta_3          -> OQPSK        (skipped if eta_3 is None)
+    Stage 2 (Eq. 24), on C42U:
+        C42U <  eta_4 -> QPSK
+        C42U >= eta_4 -> BPSK
 
-	info
-		Frame info dict (uses info["symbol_len"])
+    Parameters
+    ----------
+    frame
+        Received samples (timing, frequency and phase offsets allowed)
 
-	thresholds
-		Output of gupta_calibrate
+    info
+        Frame info dict (uses info["symbol_len"]; in a blind receiver pass the
+        estimated symbol length instead)
 
-	sigma_2
-		Time-domain noise variance (0 ignores noise)
+    thresholds
+        Output of gupta_calibrate or load_thresholds (fixed for all calls)
 
-	n_sym, rng
-		See gupta_features
+    sigma_2
+        Noise floor C21,W from gupta_noise_floor (fixed for all calls)
 
-	Returns
-	-------
-	M
-		Modulation order (2 = BPSK, 4 = QPSK, 16 = 16-QAM)
+    n_sym, rng
+        See gupta_features
 
-	kind
-		'qam' (OFDM.py labels BPSK and QPSK as kind='qam')
-	"""
-	c42r, c42u = gupta_features(frame, info["symbol_len"], sigma_2=sigma_2,
-								n_sym=n_sym, rng=rng)
+    Returns
+    -------
+    M
+        Modulation order (2 = BPSK, 4 = QPSK, 16 = 16-QAM; 'MSK' / 'OQPSK'
+        if those thresholds are provided)
 
-	# Stage 1, Eq. (23)
-	if (c42r >= thresholds["eta_2"]) == thresholds["qam16_above"]:
-		return 16, "qam"
+    kind
+        'qam' (OFDM.py labels BPSK and QPSK as kind='qam'), or 'msk'/'oqpsk'
+    """
+    c42r, c42u = gupta_features(frame, info["symbol_len"], sigma_2=sigma_2,
+                                n_sym=n_sym, rng=rng)
+    eta_1, eta_2 = thresholds["eta_1"], thresholds["eta_2"]
+    eta_3, eta_4 = thresholds["eta_3"], thresholds["eta_4"]
 
-	# Stage 2, Eq. (24)
-	if (c42u >= thresholds["eta_4"]) == thresholds["bpsk_above"]:
-		return 2, "qam"
-	return 4, "qam"
+    # Stage 1, Eq. (23)
+    if eta_1 is not None and c42r < eta_1:
+        return "MSK", "msk"
+    if eta_3 is not None and c42r >= eta_3:
+        return "OQPSK", "oqpsk"
+    if c42r >= eta_2:
+        return 16, "qam"
+
+    # Stage 2, Eq. (24)
+    if c42u >= eta_4:
+        return 2, "qam"
+    return 4, "qam"

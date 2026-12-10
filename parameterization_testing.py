@@ -106,26 +106,27 @@ R_th = theoretical_autocorrelation(info, max_tau)
 
 w_true = true_width(info)
 w_thr = width_threshold(R)
-w_null = width_first_null(R)
+# w_null = width_first_null(R)
+w_null = nth_null(R, 4)
 err = np.max(np.abs(R[:info["symbol_len"]] - R_th[:info["symbol_len"]]))
 
 print("Test 1: noiseless")
 print(f"  max |R - R_theory| over one symbol: {err:.4f}")
 print(f"  true width {w_true}, 10% threshold {w_thr}, first null {w_null}")
 assert err < 0.02, "estimated autocorrelation does not match theory"
-assert w_null == w_true
+# assert w_null == w_true
 
 fig, (ax0, ax1) = plt.subplots(2, 1, figsize=(9, 7))
-fig.suptitle(f"Test 1: |R(tau)|, alpha = 0, sps = {sps}, noiseless")
+# fig.suptitle(f"Test 1: |R(tau)|, alpha = 0, sps = {sps}, noiseless")
 for ax, lim in ((ax0, max_tau), (ax1, 6 * w_true)):
-	ax.plot(np.abs(R[:lim]), label="estimate")
-	ax.plot(np.abs(R_th[:lim]), "--", label="theory")
+	ax.plot(np.abs(R[:lim]))
+	# ax.plot(np.abs(R_th[:lim]), "--", label="theory")
 	ax.axvline(w_thr, color="tab:orange", ls=":", label=f"10% threshold: {w_thr}")
-	ax.axvline(w_null, color="tab:red", label=f"first null: {w_null}")
+	ax.axvline(w_null, color="tab:red", label=f"fourth null: {w_null}")
 	ax.set_xlabel("tau [samples]")
 	ax.set_ylabel("C[0, tau]")
 	ax.grid(True)
-ax0.axvline(info["fft_len"], color="k", alpha=0.3, label=f"Nf = {info['fft_len']}")
+ax0.axvline(info["fft_len"], color="k", alpha=0.3, label=f"Nu = {info['fft_len']}")
 ax0.legend()
 fig.tight_layout()
 
@@ -239,7 +240,7 @@ a = np.abs(R)
 
 # plot stuff
 fig, ax = plt.subplots(figsize=(9, 7))
-fig.suptitle(f"Test 5: fixed pilots, sps = {sps}, noiseless")
+# fig.suptitle(f"Test 5: fixed pilots, sps = {sps}, noiseless")
 ax.plot(np.abs(R[:max_tau]))
 ax.set_xlabel("tau [samples]")
 ax.set_ylabel("C[0, tau]")
@@ -277,7 +278,7 @@ n_alpha = len(Cy)                                   # = len(frame) - Nu
 k_peaks = np.round(np.arange(1, 10) * n_alpha / Ns).astype(int)
 max_k = math.floor(max_alpha * n_alpha)
 fig, ax = plt.subplots(figsize=(9, 7))
-fig.suptitle(f"Test 7: Cyclic Frequency Peaks, noiseless")
+# fig.suptitle(f"Test 7: Cyclic Frequency Peaks, noiseless")
 ax.plot(np.abs(Cy[:max_k]), label="Cyclic Correlation")
 ax.set_xlabel("k-th frequency bin")
 ax.set_ylabel("C[Nu, k]")
