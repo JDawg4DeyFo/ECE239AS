@@ -83,10 +83,10 @@ def multipath_channel(x, taps=4, maxdelay=8, rng=None, return_taps=False):
 		return y, h
 	return y
 
-def full_channel(x, Nu, taps=4, maxdelay=8, phase_offset=0, eps=0, snr_db=None,
+def full_channel(x, Nu, taps=4, maxdelay=8, sto=0, eps=0, snr_db=None,
 	return_taps=False):
 	"""
-	Multipath, phase offset, CFO, then optional AWGN
+	Multipath, symbol timing offset, CFO, then optional AWGN
 
 	Parameters
 	----------
@@ -99,8 +99,10 @@ def full_channel(x, Nu, taps=4, maxdelay=8, phase_offset=0, eps=0, snr_db=None,
 	taps, maxdelay
 		Passed to multipath_channel
 
-	phase_offset
-		Phase offset between RX and TX, in radians
+	sto
+		Symbol timing offset in samples: the signal is delayed by sto samples
+		(zeros prepended), so the first CP starts at sample sto. The STO that
+		chaudhari_sto estimates is then sto % Ns
 
 	eps
 		CFO in units of the subcarrier spacing (same units chaudhari_cfo
@@ -121,8 +123,9 @@ def full_channel(x, Nu, taps=4, maxdelay=8, phase_offset=0, eps=0, snr_db=None,
 		Channel impulse response
 	"""
 	y, h = multipath_channel(x, taps, maxdelay, return_taps=True)
+	y = np.concatenate([np.zeros(sto, dtype=complex), y])
 	n = np.arange(len(y))
-	y = np.exp(1j * phase_offset) * np.exp(2j * np.pi * eps * n / Nu) * y
+	y = np.exp(2j * np.pi * eps * n / Nu) * y
 	if snr_db is not None:
 		y = AWGN_channel(y, snr_db)
 

@@ -87,6 +87,40 @@ def cyclic_autocorrelation(x, max_tau, alpha=0):
 
 	# Unbiased: lag tau only has L - tau products
 	return r / (L - np.arange(max_tau))
+
+def estimate_bandwidth(x, nseg=256):
+	"""
+	Occupied bandwidth measured against the noise floor.
+
+	Parameters
+	----------
+	x
+		Input signal
+
+	nseg
+		Segment (FFT) length. Shortened to len(x) // 8 for short inputs
+
+	Returns
+	-------
+	BW_hat
+		Band edge as a fraction of the positive half band: 1 / sps for an
+		oversampled OFDM signal, ~1 when sps = 1
+	"""
+	x = np.asarray(x, dtype=complex)
+	nseg = max(16, min(nseg, len(x) // 8))
+	n_avg = len(x) // nseg
+	segs = x[:n_avg * nseg].reshape(n_avg, nseg) * np.hanning(nseg)
+	psd = np.mean(np.abs(np.fft.fft(segs, axis=1)) ** 2, axis=0)
+
+	lo, hi = np.percentile(psd, [10, 90])
+	lo = max(lo, hi * 1e-2)
+	thr = min(4 * lo, np.sqrt(lo * hi))
+
+	pos = psd[:nseg // 2]		# positive frequencies, as before
+	above = np.flatnonzero(pos > thr)
+	if len(above) == 0:		# no band edge found (very low SNR): assume full band
+		return 1.0
+	return (above[-1] + 1) / len(pos)
 ################################################################################
 ## Chaudhari (2022)
 ################################################################################
@@ -218,18 +252,9 @@ def chaudhari_parameterization(frame):
 	Ns_hat, Ncp_hat = chuadhari_symbol_and_cp_guess(frame, Nu_hat, num_peaks=3)
 
 	# 4.) Number of sub carriers
-	# first we need estimate of BW
-	# can do this from FFT (right approach?)
-	# Find the k which gives us a signal containing 99% of the spectral power
-	FRAME = np.fft.fft(frame)
-	FRAME = FRAME[0: len(FRAME) // 2] # only consider positive frequencies
-	power99 = np.sum(np.square(np.abs(FRAME))) * .99
-	# use culmative sum to find 99 power mark
-	powercumsum = np.cumsum(np.square(np.abs(FRAME)))
-	k99 = np.argmax(powercumsum > power99)
-
-	# convert k 99 to bandwidth guess
-	BW_hat = k99 / len(FRAME) # FRAME is already the positive half
+	# first we need estimate of BW, measured against the noise floor (a 99%
+	# power threshold lands in the noise floor when sps > 1)
+	BW_hat = estimate_bandwidth(frame)
 
 	# estimate number of subcarriers, K_hat
 	K_hat = 2**(np.round(np.log2(BW_hat * Tu_hat)).astype(int))
